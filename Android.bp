@@ -312,10 +312,12 @@ android_app {
         "libphonenumber",
         "volley",
         "zxing-core-1.7",
+        "com.android.internal.telephony.flags.telephony-flags-aconfig-java-export",
     ],
     libs: [
         "auto_value_annotations",
         "org.apache.http.legacy.stubs.system",
+        "telecom_module_flags-java",
     ],
     // LOCAL_ANNOTATION_PROCESSORS
     plugins: [

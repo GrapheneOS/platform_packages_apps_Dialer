@@ -274,6 +274,7 @@ public class CallLogNotificationsQueryHelper {
     public final String countryIso;
     public final long dateMs;
     public final int transcriptionState;
+    public final long missedReason;
 
     public NewCall(
         Uri callsUri,
@@ -285,7 +286,8 @@ public class CallLogNotificationsQueryHelper {
         String transcription,
         String countryIso,
         long dateMs,
-        int transcriptionState) {
+        int transcriptionState,
+        long missedReason) {
       this.callsUri = callsUri;
       this.voicemailUri = voicemailUri;
       this.number = number;
@@ -296,6 +298,7 @@ public class CallLogNotificationsQueryHelper {
       this.countryIso = countryIso;
       this.dateMs = dateMs;
       this.transcriptionState = transcriptionState;
+      this.missedReason = missedReason;
     }
   }
 
@@ -314,7 +317,8 @@ public class CallLogNotificationsQueryHelper {
       Calls.PHONE_ACCOUNT_ID,
       Calls.TRANSCRIPTION,
       Calls.COUNTRY_ISO,
-      Calls.DATE
+      Calls.DATE,
+      Calls.MISSED_REASON
     };
 
     private static final String[] PROJECTION_O;
@@ -335,7 +339,8 @@ public class CallLogNotificationsQueryHelper {
     private static final int TRANSCRIPTION_COLUMN_INDEX = 6;
     private static final int COUNTRY_ISO_COLUMN_INDEX = 7;
     private static final int DATE_COLUMN_INDEX = 8;
-    private static final int TRANSCRIPTION_STATE_COLUMN_INDEX = 9;
+    private static final int MISSED_REASON_COLUMN_INDEX = 9;
+    private static final int TRANSCRIPTION_STATE_COLUMN_INDEX = 10;
 
     private final ContentResolver contentResolver;
     private final Context context;
@@ -461,7 +466,8 @@ public class CallLogNotificationsQueryHelper {
           cursor.getLong(DATE_COLUMN_INDEX),
           Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
               ? cursor.getInt(TRANSCRIPTION_STATE_COLUMN_INDEX)
-              : VoicemailCompat.TRANSCRIPTION_NOT_STARTED);
+              : VoicemailCompat.TRANSCRIPTION_NOT_STARTED,
+          cursor.getLong(MISSED_REASON_COLUMN_INDEX));
     }
   }
 }
