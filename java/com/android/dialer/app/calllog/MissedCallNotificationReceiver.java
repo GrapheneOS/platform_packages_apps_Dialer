@@ -68,9 +68,10 @@ public class MissedCallNotificationReceiver extends BroadcastReceiver {
             })
         .onFailure(
             throwable -> {
-              LogUtil.i(
+              LogUtil.e(
                   "MissedCallNotificationReceiver.onReceive",
-                  "update missed call notifications failed");
+                  "update missed call notifications failed",
+                  throwable);
               pendingResult.finish();
             })
         .build()

@@ -169,13 +169,18 @@ public class MissedCallNotifier implements Worker<Pair<Integer, String>, Void> {
                   null,
                   null,
                   System.currentTimeMillis(),
-                  VoicemailCompat.TRANSCRIPTION_NOT_STARTED);
+                  VoicemailCompat.TRANSCRIPTION_NOT_STARTED,
+                  0L);
 
       // TODO: look up caller ID that is not in contacts.
       ContactInfo contactInfo =
           callLogNotificationsQueryHelper.getContactInfo(
               call.number, call.numberPresentation, call.countryIso);
-      if (contactInfo.userType == ContactsUtils.USER_TYPE_WORK) {
+      if (android.telecom.flags.Flags.unwantedCallIndication()
+          && com.android.internal.telephony.flags.Flags.unwantedCallIndication()
+          && call.missedReason == Calls.AUTO_MISSED_UNWANTED) {
+        titleText = context.getString(R.string.notification_missedUnwantedCallTitle);
+      } else if (contactInfo.userType == ContactsUtils.USER_TYPE_WORK) {
         titleText = context.getSystemService(DevicePolicyManager.class).getResources().getString(
                 NOTIFICATION_MISSED_WORK_CALL_TITLE,
                 () -> context.getString(R.string.notification_missedWorkCallTitle));
@@ -338,10 +343,17 @@ public class MissedCallNotifier implements Worker<Pair<Integer, String>, Void> {
 
     // Create a public viewable version of the notification, suitable for display when sensitive
     // notification content is hidden.
-    int titleResId =
-        contactInfo.userType == ContactsUtils.USER_TYPE_WORK
-            ? R.string.notification_missedWorkCallTitle
-            : R.string.notification_missedCallTitle;
+    int titleResId;
+    if (android.telecom.flags.Flags.unwantedCallIndication()
+        && com.android.internal.telephony.flags.Flags.unwantedCallIndication()
+        && call.missedReason == Calls.AUTO_MISSED_UNWANTED) {
+      titleResId = R.string.notification_missedUnwantedCallTitle;
+    } else {
+      titleResId =
+          contactInfo.userType == ContactsUtils.USER_TYPE_WORK
+              ? R.string.notification_missedWorkCallTitle
+              : R.string.notification_missedCallTitle;
+    }
     Notification.Builder publicBuilder =
         createNotificationBuilder(call).setContentTitle(context.getText(titleResId));
 
