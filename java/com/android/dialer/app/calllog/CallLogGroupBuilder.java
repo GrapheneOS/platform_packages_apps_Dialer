@@ -136,8 +136,8 @@ public class CallLogGroupBuilder {
               appContext, number, callFeatures, accountComponentName);
 
       final boolean isSameNumber = equalNumbers(groupNumber, number);
-      final boolean isSamePostDialDigits = groupPostDialDigits.equals(numberPostDialDigits);
-      final boolean isSameViaNumbers = groupViaNumbers.equals(numberViaNumbers);
+      final boolean isSamePostDialDigits = Objects.equals(groupPostDialDigits, numberPostDialDigits);
+      final boolean isSameViaNumbers = Objects.equals(groupViaNumbers, numberViaNumbers);
       final boolean isSameAccount =
           isSameAccount(groupAccountComponentName, accountComponentName, groupAccountId, accountId);
       final boolean isSameCallbackAction = (groupCallbackAction == callbackAction);

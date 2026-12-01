@@ -42,6 +42,7 @@ import com.google.common.base.Optional;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 
 public class PhoneNumberHelper {
@@ -132,13 +133,13 @@ public class PhoneNumberHelper {
   }
 
   /** Returns true if the raw numbers of the two input phone numbers are the same. */
-  public static boolean sameRawNumbers(String number1, String number2) {
+  public static boolean sameRawNumbers(@Nullable String number1, @Nullable String number2) {
     String rawNumber1 =
         PhoneNumberUtils.stripSeparators(PhoneNumberUtils.convertKeypadLettersToDigits(number1));
     String rawNumber2 =
         PhoneNumberUtils.stripSeparators(PhoneNumberUtils.convertKeypadLettersToDigits(number2));
 
-    return rawNumber1.equals(rawNumber2);
+    return Objects.equals(rawNumber1, rawNumber2);
   }
 
   /**
