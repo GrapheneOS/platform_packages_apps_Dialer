@@ -124,6 +124,8 @@ public class ImapHelper implements Closeable {
       if (sslPort != 0) {
         port = sslPort;
         auth = ImapStore.FLAG_SSL;
+      } else if (this.config.getProtocol() != null && this.config.getProtocol().usesImplicitTls()) {
+        auth = ImapStore.FLAG_SSL;
       }
 
       imapStore = new ImapStore(context, this, username, password, port, serverName, auth, network);

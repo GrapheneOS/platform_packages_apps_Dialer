@@ -69,6 +69,15 @@ public abstract class VisualVoicemailProtocol {
     }
   }
 
+  /**
+   * Whether the IMAP server expects TLS from the first byte on the port given in the STATUS
+   * message, as opposed to a clear text connection that may be upgraded with STARTTLS. When {@link
+   * OmtpVvmCarrierConfigHelper#getSslPort()} is set it takes precedence and always means TLS.
+   */
+  public boolean usesImplicitTls() {
+    return false;
+  }
+
   public abstract OmtpMessageSender createMessageSender(
       Context context,
       PhoneAccountHandle phoneAccountHandle,
