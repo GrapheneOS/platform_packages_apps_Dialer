@@ -72,6 +72,15 @@ public class AdvvmProtocol extends VisualVoicemailProtocol {
     return false;
   }
 
+  /**
+   * The mailbox PIN is not the IMAP password here, and whether this server takes the OMTP command
+   * for changing it has not been established.
+   */
+  @Override
+  public boolean supportsPinChange() {
+    return false;
+  }
+
   @Override
   public void handleEvent(
       Context context,

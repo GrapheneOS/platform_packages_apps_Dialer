@@ -274,6 +274,10 @@ public class VoicemailSettingsFragment extends PreferenceFragment
   }
 
   private void setupVoicemailChangePinPreference() {
+    if (!voicemailClient.isPinChangeSupported(getContext(), phoneAccountHandle)) {
+      getPreferenceScreen().removePreference(voicemailChangePinPreference);
+      return;
+    }
     Intent changePinIntent = new Intent(new Intent(getContext(), VoicemailChangePinActivity.class));
     changePinIntent.putExtra(VoicemailClient.PARAM_PHONE_ACCOUNT_HANDLE, phoneAccountHandle);
 

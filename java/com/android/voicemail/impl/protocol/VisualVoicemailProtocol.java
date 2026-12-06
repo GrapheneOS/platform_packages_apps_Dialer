@@ -70,6 +70,14 @@ public abstract class VisualVoicemailProtocol {
   }
 
   /**
+   * Whether the mailbox PIN can be changed with the IMAP command returned by {@link #getCommand}
+   * for {@link OmtpConstants#IMAP_CHANGE_TUI_PWD_FORMAT}.
+   */
+  public boolean supportsPinChange() {
+    return true;
+  }
+
+  /**
    * Whether the carrier answers a status request made with {@link #requestStatus}. When it does
    * not, the periodic status check is skipped.
    */
