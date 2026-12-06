@@ -285,6 +285,9 @@ public class ImapHelper implements Closeable {
         // Strip domain part of the address.
         sender = sender.substring(0, atPos);
       }
+      if (config.getProtocol() != null) {
+        sender = config.getProtocol().translateSender(sender);
+      }
       return sender;
     }
     return null;

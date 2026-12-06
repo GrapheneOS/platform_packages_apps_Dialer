@@ -47,6 +47,9 @@ public class AdvvmProtocol extends VisualVoicemailProtocol {
 
   private static final String TAG = "AdvvmProtocol";
 
+  /** The server's From addresses have the form {@code VOICE=<number>@<domain>}. */
+  private static final String SENDER_PREFIX = "VOICE=";
+
   private static final String PREF_LAST_CREDENTIAL_REFRESH_MILLIS =
       "advvm_last_credential_refresh_millis";
 
@@ -70,6 +73,11 @@ public class AdvvmProtocol extends VisualVoicemailProtocol {
   @Override
   public boolean supportsStatusCheck() {
     return false;
+  }
+
+  @Override
+  public String translateSender(String sender) {
+    return sender.startsWith(SENDER_PREFIX) ? sender.substring(SENDER_PREFIX.length()) : sender;
   }
 
   /**

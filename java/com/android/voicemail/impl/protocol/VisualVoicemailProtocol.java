@@ -70,6 +70,14 @@ public abstract class VisualVoicemailProtocol {
   }
 
   /**
+   * Turns the local part of a voicemail's From address into the caller's number, for servers that
+   * do not put the bare number there.
+   */
+  public String translateSender(String sender) {
+    return sender;
+  }
+
+  /**
    * Whether the mailbox PIN can be changed with the IMAP command returned by {@link #getCommand}
    * for {@link OmtpConstants#IMAP_CHANGE_TUI_PWD_FORMAT}.
    */
