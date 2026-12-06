@@ -394,7 +394,10 @@
         <string-array name="carrier_vvm_package_name_string_array">
             <item value="com.att.mobile.android.vvm" />
         </string-array>
-        <string name="vvm_type_string">vvm_type_advvm</string>
+        <!-- Disabled until someone verifies the destination number above on such a SIM. The
+             vvm_type_advvm implementation has only been tested against the entry before this
+             one. -->
+        <string name="vvm_type_string">vvm_type_disabled</string>
         <boolean name="vvm_legacy_mode_enabled_bool" value="true" />
         <boolean name="vvm_ignore_transcription" value="true" />
         <boolean name="vvm_transcription_always_allowed" value="true" />
