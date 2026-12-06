@@ -15,10 +15,12 @@
  */
 package com.android.voicemail.impl.sms;
 
+import android.Manifest;
 import android.annotation.TargetApi;
 import android.app.PendingIntent;
 import android.app.PendingIntent.CanceledException;
 import android.content.Context;
+import android.content.pm.PackageManager;
 import android.content.pm.PackageManager.NameNotFoundException;
 import android.os.Build;
 import android.os.Build.VERSION_CODES;
@@ -60,6 +62,14 @@ public class AdvvmMessageSender extends OmtpMessageSender {
 
   @Override
   public void requestVvmActivation(@Nullable PendingIntent sentIntent) {
+    if (context.checkSelfPermission(Manifest.permission.RECEIVE_SMS)
+        != PackageManager.PERMISSION_GRANTED) {
+      // The answer could not be received. Each request also replaces the password, which would
+      // break any other client on the line for nothing.
+      VvmLog.e(TAG, "cannot request provisioning: RECEIVE_SMS is not granted");
+      reportNotSent(sentIntent);
+      return;
+    }
     TelephonyManager telephonyManager =
         context
             .getSystemService(TelephonyManager.class)
