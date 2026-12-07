@@ -124,6 +124,8 @@ public class ImapHelper implements Closeable {
       if (sslPort != 0) {
         port = sslPort;
         auth = ImapStore.FLAG_SSL;
+      } else if (this.config.getProtocol() != null && this.config.getProtocol().usesImplicitTls()) {
+        auth = ImapStore.FLAG_SSL;
       }
 
       imapStore = new ImapStore(context, this, username, password, port, serverName, auth, network);
@@ -282,6 +284,9 @@ public class ImapHelper implements Closeable {
       if (atPos != -1) {
         // Strip domain part of the address.
         sender = sender.substring(0, atPos);
+      }
+      if (config.getProtocol() != null) {
+        sender = config.getProtocol().translateSender(sender);
       }
       return sender;
     }

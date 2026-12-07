@@ -82,6 +82,12 @@ public class StatusCheckTask extends BaseTask {
       VvmAccountManager.removeAccount(getContext(), getPhoneAccountHandle());
       return;
     }
+    if (!config.getProtocol().supportsStatusCheck()) {
+      VvmLog.i(
+          "StatusCheckTask.onExecuteInBackgroundThread",
+          "status check not supported for " + config.getVvmType());
+      return;
+    }
 
     Bundle data;
     try (StatusSmsFetcher fetcher = new StatusSmsFetcher(getContext(), getPhoneAccountHandle())) {

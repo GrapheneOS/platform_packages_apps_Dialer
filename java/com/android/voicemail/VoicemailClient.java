@@ -170,6 +170,12 @@ public interface VoicemailClient {
   @MainThread
   void removeActivationStateListener(ActivationStateListener listener);
 
+  /**
+   * Whether the PIN used to access the mailbox by calling can be changed through {@link
+   * #createPinChanger}. When it cannot, the option should not be offered.
+   */
+  boolean isPinChangeSupported(Context context, PhoneAccountHandle phoneAccountHandle);
+
   /** Provides interface to change the PIN used to access the mailbox by calling. */
   PinChanger createPinChanger(Context context, PhoneAccountHandle phoneAccountHandle);
 
