@@ -74,7 +74,7 @@ public class AdvvmMessageSender extends OmtpMessageSender {
         context
             .getSystemService(TelephonyManager.class)
             .createForPhoneAccountHandle(phoneAccountHandle);
-    String number = telephonyManager == null ? null : getNationalNumber(telephonyManager);
+    String number = telephonyManager == null ? null : getNationalNumber(context, telephonyManager);
     if (number == null) {
       VvmLog.e(TAG, "cannot request provisioning: the line's number is not known");
       reportNotSent(sentIntent);
@@ -98,7 +98,7 @@ public class AdvvmMessageSender extends OmtpMessageSender {
 
   /** The line's number as ten digits without the US country code, or {@code null}. */
   @Nullable
-  private String getNationalNumber(TelephonyManager telephonyManager) {
+  static String getNationalNumber(Context context, TelephonyManager telephonyManager) {
     String number = null;
     SubscriptionManager subscriptionManager = context.getSystemService(SubscriptionManager.class);
     if (subscriptionManager != null) {

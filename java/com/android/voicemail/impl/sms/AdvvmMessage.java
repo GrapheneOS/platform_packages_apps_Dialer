@@ -41,9 +41,14 @@ import java.util.Map;
  * <STARTTLS port>/<TLS port>}, and {@code t} the IMAP user name. The meaning of {@code f}, {@code
  * v}, {@code s} and of the port after the host is not known and they are ignored.
  *
+ * <p>Anyone can send a data SMS to port 5499, so a message says nothing about who sent it. {@link
+ * #isForLine} ties it to the receiving line, and the caller decides when credentials are wanted.
+ *
  * <p>This class has no Android dependencies so that it can be tested on a plain JVM.
  */
 public final class AdvvmMessage {
+
+  private static final int NATIONAL_NUMBER_LENGTH = 10;
 
   /**
    * Only hosts under this domain are accepted. Anyone can send a data SMS to port 5499, and the
@@ -126,6 +131,47 @@ public final class AdvvmMessage {
   /** The server named in the message. */
   public String getHost() {
     return host;
+  }
+
+  /**
+   * Whether the message is about the given line: {@code m} is its number and the IMAP user name,
+   * when there is one, contains that number.
+   *
+   * <p>Credentials for another line would log in to that line's mailbox. Whoever holds another
+   * AT&T line has a genuine message of this format, with a host that passes the check above, and
+   * could send it here. The server builds the user name around the line's number, so such a
+   * message cannot name this line and still carry credentials that work.
+   *
+   * @param lineNumber the receiving line's number. A leading US country code and punctuation are
+   *     ignored.
+   * @return {@code false} as well if either number does not have ten digits
+   */
+  public boolean isForLine(@Nullable String lineNumber) {
+    String expected = toNationalNumber(lineNumber);
+    if (expected == null || !expected.equals(toNationalNumber(fields.get(KEY_NUMBER)))) {
+      return false;
+    }
+    String userName = fields.get(KEY_USER_NAME);
+    return userName == null || userName.isEmpty() || userName.contains(expected);
+  }
+
+  /** The ten digits of a US national number, or {@code null} if there are not ten. */
+  @Nullable
+  private static String toNationalNumber(@Nullable String number) {
+    if (number == null) {
+      return null;
+    }
+    StringBuilder digits = new StringBuilder();
+    for (int i = 0; i < number.length(); i++) {
+      char c = number.charAt(i);
+      if (c >= '0' && c <= '9') {
+        digits.append(c);
+      }
+    }
+    if (digits.length() == NATIONAL_NUMBER_LENGTH + 1 && digits.charAt(0) == '1') {
+      digits.deleteCharAt(0);
+    }
+    return digits.length() == NATIONAL_NUMBER_LENGTH ? digits.toString() : null;
   }
 
   /** Whether this is a reply to a provisioning request, as opposed to a mailbox notification. */
