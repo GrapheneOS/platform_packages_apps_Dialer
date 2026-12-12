@@ -957,6 +957,10 @@ public class InCallPresenter implements CallList.Listener, AudioModeProvider.Aud
         "InCallPresenter.onIncomingCall", "Phone switching state: " + oldState + " -> " + newState);
     inCallState = newState;
 
+    // CallList skips onCallListChange for incoming calls. Call waiting may
+    // leave the audio state unchanged, so update the notification here.
+    statusBarNotifier.updateNotification();
+
     Trace.beginSection("listener.onIncomingCall");
     for (IncomingCallListener listener : incomingCallListeners) {
       listener.onIncomingCall(oldState, inCallState, call);
