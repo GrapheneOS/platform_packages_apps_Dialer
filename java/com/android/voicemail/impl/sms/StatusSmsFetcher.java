@@ -71,6 +71,7 @@ public class StatusSmsFetcher extends BroadcastReceiver implements Closeable {
     this.phoneAccountHandle = phoneAccountHandle;
     IntentFilter filter = new IntentFilter(ACTION_REQUEST_SENT_INTENT);
     filter.addAction(OmtpService.ACTION_SMS_RECEIVED);
+    filter.addAction(AdvvmSmsReceiver.ACTION_STATUS_RECEIVED);
     context.registerReceiver(this, filter, PERMISSION_DIALER_ORIGIN, /* scheduler= */ null);
   }
 
@@ -113,6 +114,17 @@ public class StatusSmsFetcher extends BroadcastReceiver implements Closeable {
 
       VvmLog.e(TAG, "Request SMS send failed: " + sentSmsResultToString(resultCode));
       future.cancel(true);
+      return;
+    }
+
+    if (AdvvmSmsReceiver.ACTION_STATUS_RECEIVED.equals(intent.getAction())) {
+      // Already translated to the fields of a STATUS SMS by the sender.
+      PhoneAccountHandle handle =
+          intent.getParcelableExtra(AdvvmSmsReceiver.EXTRA_PHONE_ACCOUNT_HANDLE);
+      Bundle data = intent.getBundleExtra(AdvvmSmsReceiver.EXTRA_STATUS_DATA);
+      if (phoneAccountHandle.equals(handle) && data != null) {
+        future.complete(data);
+      }
       return;
     }
 

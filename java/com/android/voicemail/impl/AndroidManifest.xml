@@ -29,6 +29,20 @@
       </intent-filter>
     </receiver>
 
+    <!-- AT&T visual voicemail. Only the system may send this broadcast. -->
+    <receiver
+      android:name="com.android.voicemail.impl.sms.AdvvmSmsReceiver"
+      android:exported="true"
+      android:permission="android.permission.BROADCAST_SMS">
+      <intent-filter>
+        <action android:name="android.intent.action.DATA_SMS_RECEIVED"/>
+        <data
+          android:scheme="sms"
+          android:host="localhost"
+          android:port="5499"/>
+      </intent-filter>
+    </receiver>
+
     <receiver android:name="com.android.voicemail.impl.VoicemailClientReceiver"
       android:exported="false">
       <intent-filter>

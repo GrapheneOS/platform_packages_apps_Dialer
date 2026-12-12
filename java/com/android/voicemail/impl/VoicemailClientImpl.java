@@ -267,6 +267,12 @@ public class VoicemailClientImpl implements VoicemailClient {
   }
 
   @Override
+  public boolean isPinChangeSupported(Context context, PhoneAccountHandle phoneAccountHandle) {
+    OmtpVvmCarrierConfigHelper config = new OmtpVvmCarrierConfigHelper(context, phoneAccountHandle);
+    return !config.isValid() || config.getProtocol().supportsPinChange();
+  }
+
+  @Override
   public PinChanger createPinChanger(Context context, PhoneAccountHandle phoneAccountHandle) {
     return new PinChangerImpl(context, phoneAccountHandle);
   }

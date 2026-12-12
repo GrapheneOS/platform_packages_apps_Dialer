@@ -135,6 +135,11 @@ public final class StubVoicemailClient implements VoicemailClient {
   }
 
   @Override
+  public boolean isPinChangeSupported(Context context, PhoneAccountHandle phoneAccountHandle) {
+    return true;
+  }
+
+  @Override
   public PinChanger createPinChanger(Context context, PhoneAccountHandle phoneAccountHandle) {
     throw Assert.createAssertionFailException("should never be called on stub.");
   }

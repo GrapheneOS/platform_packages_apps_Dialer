@@ -372,13 +372,14 @@
             <item value="313130" />
             <item value="313140" />
         </string-array>
-        <int name="vvm_port_number_int" value="5499" />
-        <string name="vvm_destination_number_string">94183574</string>
+        <!-- AT&T does not answer OMTP requests. Its provisioning request is a text SMS, hence
+             port 0, and the answer names the IMAP server and port. See AdvvmProtocol. -->
+        <int name="vvm_port_number_int" value="0" />
+        <string name="vvm_destination_number_string">94183567</string>
         <string-array name="carrier_vvm_package_name_string_array">
             <item value="com.att.mobile.android.vvm" />
         </string-array>
-        <string name="vvm_type_string">vvm_type_omtp</string>
-        <boolean name="vvm_legacy_mode_enabled_bool" value="true" />
+        <string name="vvm_type_string">vvm_type_advvm</string>
         <boolean name="vvm_ignore_transcription" value="true" />
         <boolean name="vvm_transcription_always_allowed" value="true" />
         <boolean name="vvm_use_direct_tls_connection_bool" value="true" />
@@ -394,7 +395,10 @@
         <string-array name="carrier_vvm_package_name_string_array">
             <item value="com.att.mobile.android.vvm" />
         </string-array>
-        <string name="vvm_type_string">vvm_type_advvm</string>
+        <!-- Disabled until someone verifies the destination number above on such a SIM. The
+             vvm_type_advvm implementation has only been tested against the entry before this
+             one. -->
+        <string name="vvm_type_string">vvm_type_disabled</string>
         <boolean name="vvm_legacy_mode_enabled_bool" value="true" />
         <boolean name="vvm_ignore_transcription" value="true" />
         <boolean name="vvm_transcription_always_allowed" value="true" />

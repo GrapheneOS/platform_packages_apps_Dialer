@@ -69,6 +69,39 @@ public abstract class VisualVoicemailProtocol {
     }
   }
 
+  /**
+   * Turns the local part of a voicemail's From address into the caller's number, for servers that
+   * do not put the bare number there.
+   */
+  public String translateSender(String sender) {
+    return sender;
+  }
+
+  /**
+   * Whether the mailbox PIN can be changed with the IMAP command returned by {@link #getCommand}
+   * for {@link OmtpConstants#IMAP_CHANGE_TUI_PWD_FORMAT}.
+   */
+  public boolean supportsPinChange() {
+    return true;
+  }
+
+  /**
+   * Whether the carrier answers a status request made with {@link #requestStatus}. When it does
+   * not, the periodic status check is skipped.
+   */
+  public boolean supportsStatusCheck() {
+    return true;
+  }
+
+  /**
+   * Whether the IMAP server expects TLS from the first byte on the port given in the STATUS
+   * message, as opposed to a clear text connection that may be upgraded with STARTTLS. When {@link
+   * OmtpVvmCarrierConfigHelper#getSslPort()} is set it takes precedence and always means TLS.
+   */
+  public boolean usesImplicitTls() {
+    return false;
+  }
+
   public abstract OmtpMessageSender createMessageSender(
       Context context,
       PhoneAccountHandle phoneAccountHandle,
