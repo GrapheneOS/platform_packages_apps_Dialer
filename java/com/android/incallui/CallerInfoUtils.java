@@ -81,8 +81,7 @@ public class CallerInfoUtils {
 
     // Store CNAP information retrieved from the Connection (we want to do this
     // here regardless of whether the number is empty or not).
-    info.cnapName = call.getCnapName();
-    info.name = info.cnapName;
+    info.cnapName = getCnapNameForDisplay(call);
     info.numberPresentation = call.getNumberPresentation();
     info.namePresentation = call.getCnapNamePresentation();
     info.callSubject = call.getCallSubject();
@@ -113,6 +112,15 @@ public class CallerInfoUtils {
     ContactInfoCache.getInstance(context).maybeInsertCnapInformationIntoCache(context, call, info);
 
     return info;
+  }
+
+  static String getCnapNameForDisplay(DialerCall call) {
+    String cnapName = call.getCnapName();
+    return call.getNumberPresentation() == TelecomManager.PRESENTATION_ALLOWED
+            && call.getCnapNamePresentation() == TelecomManager.PRESENTATION_ALLOWED
+            && !TextUtils.isEmpty(cnapName)
+        ? cnapName
+        : null;
   }
 
   /**

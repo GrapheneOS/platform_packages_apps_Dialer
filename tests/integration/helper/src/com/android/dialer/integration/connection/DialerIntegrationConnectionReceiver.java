@@ -9,6 +9,8 @@ import android.os.Bundle;
 import android.telecom.PhoneAccount;
 import android.telecom.PhoneAccountHandle;
 import android.telecom.TelecomManager;
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 
 /**
  * Shell-driven command receiver for the integration test connection service.
@@ -21,6 +23,8 @@ public final class DialerIntegrationConnectionReceiver extends BroadcastReceiver
   public static final String ACTION_REGISTER = "com.android.dialer.integration.connection.REGISTER";
   public static final String ACTION_ADD_INCOMING_CALL =
       "com.android.dialer.integration.connection.ADD_INCOMING_CALL";
+  public static final String ACTION_UPDATE_CALLER_DISPLAY_NAME =
+      "com.android.dialer.integration.connection.UPDATE_CALLER_DISPLAY_NAME";
   public static final String EXTRA_ACCOUNT_ID = "account_id";
   public static final String EXTRA_NUMBER = "number";
   public static final String EXTRA_PRESENTATION = "presentation";
@@ -37,8 +41,20 @@ public final class DialerIntegrationConnectionReceiver extends BroadcastReceiver
           intent.getStringExtra(EXTRA_ACCOUNT_ID),
           intent.getStringExtra(EXTRA_NUMBER),
           intent.getIntExtra(EXTRA_PRESENTATION, TelecomManager.PRESENTATION_ALLOWED),
-          intent.getStringExtra(EXTRA_CALLER_DISPLAY_NAME));
+          decodeCallerDisplayName(intent));
+    } else if (ACTION_UPDATE_CALLER_DISPLAY_NAME.equals(action)) {
+      MockDialerConnectionService.updateIncomingCallDisplayName(
+          intent.getStringExtra(EXTRA_NUMBER), decodeCallerDisplayName(intent));
     }
+  }
+
+  private static String decodeCallerDisplayName(Intent intent) {
+    String encoded = intent.getStringExtra(EXTRA_CALLER_DISPLAY_NAME);
+    return encoded == null
+        ? null
+        : new String(
+            Base64.getUrlDecoder().decode(encoded.substring("b64:".length())),
+            StandardCharsets.UTF_8);
   }
 
   private static void registerPhoneAccount(Context context, String accountId) {

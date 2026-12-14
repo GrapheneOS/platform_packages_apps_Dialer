@@ -9,6 +9,7 @@ import android.telecom.Connection;
 import android.telecom.ConnectionRequest;
 import android.telecom.ConnectionService;
 import android.telecom.DisconnectCause;
+import android.telecom.PhoneAccount;
 import android.telecom.PhoneAccountHandle;
 import android.telecom.TelecomManager;
 import java.util.ArrayList;
@@ -31,8 +32,39 @@ public final class MockDialerConnectionService extends ConnectionService {
   static final String EXTRA_CALLER_DISPLAY_NAME =
       "com.android.dialer.integration.connection.CALLER_DISPLAY_NAME";
   private static final long OUTGOING_CONNECTION_DELAY_MILLIS = 2000;
+  private static MockDialerConnectionService instance;
 
   private final List<TestConnection> connections = new ArrayList<>();
+
+  @Override
+  public void onCreate() {
+    super.onCreate();
+    instance = this;
+  }
+
+  @Override
+  public void onDestroy() {
+    instance = null;
+    super.onDestroy();
+  }
+
+  static void updateIncomingCallDisplayName(String number, String callerDisplayName) {
+    if (instance == null || number == null) {
+      return;
+    }
+    Uri address = Uri.fromParts(PhoneAccount.SCHEME_TEL, number, null);
+    for (TestConnection connection : instance.connections) {
+      if (connection.getState() == Connection.STATE_RINGING
+          && address.equals(connection.getAddress())) {
+        connection.setCallerDisplayName(
+            callerDisplayName,
+            callerDisplayName == null
+                ? TelecomManager.PRESENTATION_UNKNOWN
+                : TelecomManager.PRESENTATION_ALLOWED);
+        return;
+      }
+    }
+  }
 
   @Override
   public Connection onCreateIncomingConnection(

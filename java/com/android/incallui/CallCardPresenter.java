@@ -118,6 +118,7 @@ public class CallCardPresenter
 
   private DialerCall primary;
   private String primaryNumber;
+  private String primaryCnapName;
   private DialerCall secondary;
   private String secondaryNumber;
   private ContactCacheEntry primaryContactInfo;
@@ -290,12 +291,15 @@ public class CallCardPresenter
     final boolean secondaryChanged =
         !(DialerCall.areSame(this.secondary, secondary)
             && TextUtils.equals(this.secondaryNumber, secondaryNumber));
+    String cnapName = primary == null ? null : CallerInfoUtils.getCnapNameForDisplay(primary);
+    boolean primaryCnapNameChanged = !TextUtils.equals(primaryCnapName, cnapName);
 
     this.secondary = secondary;
     this.secondaryNumber = secondaryNumber;
     DialerCall previousPrimary = this.primary;
     this.primary = primary;
     this.primaryNumber = primaryNumber;
+    this.primaryCnapName = cnapName;
 
     if (this.primary != null) {
       inCallScreen.updateInCallScreenColors();
@@ -317,6 +321,8 @@ public class CallCardPresenter
 
       primaryContactInfo = ContactInfoCache.buildCacheEntryFromCall(context, this.primary);
       updatePrimaryDisplayInfo();
+      maybeStartSearch(this.primary, true);
+    } else if (primaryCnapNameChanged) {
       maybeStartSearch(this.primary, true);
     }
 

@@ -54,6 +54,7 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -93,6 +94,8 @@ abstract class AutoCallRecordingIntegrationTestBase {
       "com.android.dialer.integration.connection.REGISTER";
   private static final String ACTION_ADD_INCOMING_CALL =
       "com.android.dialer.integration.connection.ADD_INCOMING_CALL";
+  private static final String ACTION_UPDATE_CALLER_DISPLAY_NAME =
+      "com.android.dialer.integration.connection.UPDATE_CALLER_DISPLAY_NAME";
   private static final String ACTION_PREPARE_NEXT_RECORDING_FAILURE =
       "com.android.dialer.callrecord.PREPARE_NEXT_RECORDING_FAILURE";
   private static final String ACTION_PREPARE_NEXT_RECORDING_FINISH_FAILURE =
@@ -207,9 +210,19 @@ abstract class AutoCallRecordingIntegrationTestBase {
   }
 
   protected void addIncomingCall(String number, String callerDisplayName) throws Exception {
+    sendConnectionCommand(ACTION_ADD_INCOMING_CALL, number, callerDisplayName);
+  }
+
+  protected void updateIncomingCallDisplayName(String number, String callerDisplayName)
+      throws Exception {
+    sendConnectionCommand(ACTION_UPDATE_CALLER_DISPLAY_NAME, number, callerDisplayName);
+  }
+
+  private void sendConnectionCommand(String action, String number, String callerDisplayName)
+      throws Exception {
     String command =
         "am broadcast -a "
-            + ACTION_ADD_INCOMING_CALL
+            + action
             + " -n "
             + CONNECTION_SERVICE_PACKAGE
             + "/"
@@ -219,7 +232,11 @@ abstract class AutoCallRecordingIntegrationTestBase {
             + " --es number "
             + number;
     if (callerDisplayName != null) {
-      command += " --es caller_display_name " + shellQuote(callerDisplayName);
+      // executeShellCommand splits on whitespace without interpreting shell quotes. The prefix
+      // also gives the empty string a nonempty argument.
+      String encodedName =
+          Base64.getUrlEncoder().encodeToString(callerDisplayName.getBytes(StandardCharsets.UTF_8));
+      command += " --es caller_display_name b64:" + encodedName;
     }
     shell(command);
     waitOnTelecomHandlers();
@@ -479,10 +496,24 @@ abstract class AutoCallRecordingIntegrationTestBase {
         () -> hasCallNotificationVerificationText(expectedText));
   }
 
-  protected void waitForCallNotificationText(String expectedText) throws Exception {
+  protected void waitForIncomingCallNotificationTitle(String expectedTitle) throws Exception {
     waitUntil(
-        "call notification to show text: " + expectedText,
-        () -> callNotificationTexts().contains(expectedText));
+        "incoming call notification to show title: " + expectedTitle,
+        () -> incomingCallNotificationTitles().contains(expectedTitle));
+  }
+
+  protected List<String> incomingCallNotificationTitles() {
+    List<String> titles = new ArrayList<>();
+    for (StatusBarNotification entry : notificationManager.getActiveNotifications()) {
+      Bundle extras = entry.getNotification().extras;
+      if (isRecentDialerNotification(entry)
+          && extras != null
+          && extras.getInt(Notification.EXTRA_CALL_TYPE)
+              == Notification.CallStyle.CALL_TYPE_INCOMING) {
+        addText(titles, extras.getCharSequence(Notification.EXTRA_TITLE));
+      }
+    }
+    return titles;
   }
 
   protected void waitForDialerNotificationText(String expectedText, String expectedChannelId)
@@ -946,10 +977,6 @@ abstract class AutoCallRecordingIntegrationTestBase {
             + targetContext.getPackageName()
             + "/"
             + INCALLUI_COMMAND_RECEIVER_CLASS);
-  }
-
-  private static String shellQuote(String value) {
-    return "'" + value.replace("'", "'\\''") + "'";
   }
 
   protected String shell(String command) throws Exception {

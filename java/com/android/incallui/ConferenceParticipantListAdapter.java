@@ -387,7 +387,7 @@ public class ConferenceParticipantListAdapter extends BaseAdapter {
     for (DialerCall call : conferenceParticipants) {
       String callId = call.getId();
       newCallIds.add(callId);
-      ContactCacheEntry contactCache = cache.getInfo(callId);
+      ContactCacheEntry contactCache = cache.getInfo(call);
       if (contactCache == null) {
         contactCache = ContactInfoCache.buildCacheEntryFromCall(getContext(), call);
       }

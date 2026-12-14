@@ -148,6 +148,7 @@ public class ContactInfoCache implements OnImageLoadCompleteListener {
     // TODO: get rid of caller info.
     final CallerInfo info = CallerInfoUtils.buildCallerInfo(context, call);
     ContactInfoCache.populateCacheEntry(context, info, entry, call.getNumberPresentation());
+    entry.updateCnapName(call);
     return entry;
   }
 
@@ -200,7 +201,7 @@ public class ContactInfoCache implements OnImageLoadCompleteListener {
       // (Typically, we promote the phone number up to the "name" slot
       // onscreen, and possibly display a descriptive string in the
       // "number" slot.)
-      if (TextUtils.isEmpty(number) && TextUtils.isEmpty(info.cnapName)) {
+      if (TextUtils.isEmpty(number)) {
         // No name *or* number! Display a generic "unknown" string
         // (or potentially some other default based on the presentation.)
         displayName = getPresentationString(context, presentation, info.callSubject);
@@ -211,18 +212,6 @@ public class ContactInfoCache implements OnImageLoadCompleteListener {
         // network behavior
         displayName = getPresentationString(context, presentation, info.callSubject);
         Log.d(TAG, "  ==> presentation not allowed! displayName = " + displayName);
-      } else if (!TextUtils.isEmpty(info.cnapName)) {
-        // No name, but we do have a valid CNAP name, so use that.
-        displayName = info.cnapName;
-        info.name = info.cnapName;
-        displayNumber = PhoneNumberHelper.formatNumber(context, number, info.countryIso);
-        Log.d(
-            TAG,
-            "  ==> cnapName available: displayName '"
-                + displayName
-                + "', displayNumber '"
-                + displayNumber
-                + "'");
       } else {
         // No name; all we have is a number. This is the typical
         // case when an incoming call doesn't match any contact,
@@ -266,6 +255,9 @@ public class ContactInfoCache implements OnImageLoadCompleteListener {
     }
 
     cce.namePrimary = displayName;
+    cce.nameWithoutCnap = displayName;
+    cce.canUseCnapName =
+        presentation == TelecomManager.PRESENTATION_ALLOWED && TextUtils.isEmpty(info.name);
     cce.number = displayNumber;
     cce.location = info.geoDescription;
     cce.label = label;
@@ -301,8 +293,13 @@ public class ContactInfoCache implements OnImageLoadCompleteListener {
     return name;
   }
 
-  ContactCacheEntry getInfo(String callId) {
-    return infoMap.get(callId);
+  @MainThread
+  ContactCacheEntry getInfo(DialerCall call) {
+    ContactCacheEntry entry = infoMap.get(call.getId());
+    if (entry != null) {
+      entry.updateCnapName(call);
+    }
+    return entry;
   }
 
   private static final class CnapInformationWrapper {
@@ -357,7 +354,7 @@ public class ContactInfoCache implements OnImageLoadCompleteListener {
 
     Trace.beginSection("prepare callback");
     final String callId = call.getId();
-    final ContactCacheEntry cacheEntry = infoMap.get(callId);
+    final ContactCacheEntry cacheEntry = getInfo(call);
     Set<ContactInfoCacheCallback> callBacks = this.callBacks.get(callId);
 
     // We need to force a new query if phone number has changed.
@@ -404,13 +401,14 @@ public class ContactInfoCache implements OnImageLoadCompleteListener {
      * such as those for voicemail and emergency call information, will not perform an additional
      * asynchronous query.
      */
-    final CallerInfoQueryToken queryToken = new CallerInfoQueryToken(queryId, callId);
+    final CallerInfoQueryToken queryToken = new CallerInfoQueryToken(queryId, call);
     queryId++;
     final CallerInfo callerInfo =
         CallerInfoUtils.getCallerInfoForCall(
             context,
             call,
-            new DialerCallCookieWrapper(callId, call.getNumberPresentation(), call.getCnapName()),
+            new DialerCallCookieWrapper(
+                call.getNumberPresentation(), CallerInfoUtils.getCnapNameForDisplay(call)),
             new FindInfoCallback(isIncoming, queryToken));
     Trace.endSection();
 
@@ -426,7 +424,11 @@ public class ContactInfoCache implements OnImageLoadCompleteListener {
           updateCallerInfoInCacheOnAnyThread(
               callId, call.getNumberPresentation(), callerInfo, false, queryToken);
       initialCacheEntry.hasPendingContactLookup = willQueryLocalContacts(callerInfo);
+      initialCacheEntry.updateCnapName(call);
       sendInfoNotifications(callId, initialCacheEntry);
+      if (!initialCacheEntry.hasPendingContactLookup) {
+        clearCallbacks(callId);
+      }
     }
     Trace.endSection();
   }
@@ -652,7 +654,7 @@ public class ContactInfoCache implements OnImageLoadCompleteListener {
     if (!isWaitingForThisQuery(callId, queryId)) {
       return;
     }
-    sendImageNotifications(callId, infoMap.get(callId));
+    sendImageNotifications(callId, getInfo(myCookie.call));
 
     clearCallbacks(callId);
   }
@@ -743,6 +745,8 @@ public class ContactInfoCache implements OnImageLoadCompleteListener {
 
     public String namePrimary;
     public String nameAlternative;
+    private String nameWithoutCnap;
+    private boolean canUseCnapName;
     public String number;
     public String location;
     public String label;
@@ -772,6 +776,14 @@ public class ContactInfoCache implements OnImageLoadCompleteListener {
     boolean isBusiness;
     boolean isEmergencyNumber;
     boolean isVoicemailNumber;
+
+    /** Resolves the carrier fallback on the main thread using the current Telecom details. */
+    private void updateCnapName(DialerCall call) {
+      if (canUseCnapName) {
+        String cnapName = CallerInfoUtils.getCnapNameForDisplay(call);
+        namePrimary = cnapName == null ? nameWithoutCnap : cnapName;
+      }
+    }
 
     public boolean isLocalContact() {
       return contactLookupResult == ContactLookupResult.Type.LOCAL_CONTACT;
@@ -833,12 +845,10 @@ public class ContactInfoCache implements OnImageLoadCompleteListener {
   }
 
   private static final class DialerCallCookieWrapper {
-    final String callId;
     final int numberPresentation;
     final String cnapName;
 
-    DialerCallCookieWrapper(String callId, int numberPresentation, String cnapName) {
-      this.callId = callId;
+    DialerCallCookieWrapper(int numberPresentation, String cnapName) {
       this.numberPresentation = numberPresentation;
       this.cnapName = cnapName;
     }
@@ -858,29 +868,27 @@ public class ContactInfoCache implements OnImageLoadCompleteListener {
     public void onDataLoaded(int token, Object cookie, CallerInfo ci) {
       Assert.isWorkerThread();
       DialerCallCookieWrapper cw = (DialerCallCookieWrapper) cookie;
-      if (!isWaitingForThisQuery(cw.callId, queryToken.queryId)) {
+      if (!isWaitingForThisQuery(queryToken.callId, queryToken.queryId)) {
         return;
       }
-      // Contact-provider results do not include the network caller display name.
-      ci.cnapName = cw.cnapName;
       long start = SystemClock.uptimeMillis();
       maybeUpdateFromCequintCallerId(ci, cw.cnapName, isIncoming);
       long time = SystemClock.uptimeMillis() - start;
       Log.d(TAG, "Cequint Caller Id look up takes " + time + " ms.");
-      updateCallerInfoInCacheOnAnyThread(cw.callId, cw.numberPresentation, ci, true, queryToken);
+      updateCallerInfoInCacheOnAnyThread(
+          queryToken.callId, cw.numberPresentation, ci, true, queryToken);
     }
 
     @Override
     public void onQueryComplete(int token, Object cookie, CallerInfo callerInfo) {
       Trace.beginSection("ContactInfoCache.FindInfoCallback.onQueryComplete");
       Assert.isMainThread();
-      DialerCallCookieWrapper cw = (DialerCallCookieWrapper) cookie;
-      String callId = cw.callId;
-      if (!isWaitingForThisQuery(cw.callId, queryToken.queryId)) {
+      String callId = queryToken.callId;
+      if (!isWaitingForThisQuery(callId, queryToken.queryId)) {
         Trace.endSection();
         return;
       }
-      ContactCacheEntry cacheEntry = infoMap.get(callId);
+      ContactCacheEntry cacheEntry = getInfo(queryToken.call);
       // This may happen only when InCallPresenter attempt to cleanup.
       if (cacheEntry == null) {
         Log.w(TAG, "Contact lookup done, but cache entry is not found.");
@@ -1008,10 +1016,12 @@ public class ContactInfoCache implements OnImageLoadCompleteListener {
   private static final class CallerInfoQueryToken {
     final int queryId;
     final String callId;
+    final DialerCall call;
 
-    CallerInfoQueryToken(int queryId, String callId) {
+    CallerInfoQueryToken(int queryId, DialerCall call) {
       this.queryId = queryId;
-      this.callId = callId;
+      this.callId = call.getId();
+      this.call = call;
     }
   }
 
