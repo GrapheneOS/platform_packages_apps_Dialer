@@ -31,6 +31,7 @@ import android.provider.ContactsContract;
 import android.provider.ContactsContract.Directory;
 import android.support.annotation.MainThread;
 import android.support.annotation.RequiresPermission;
+import android.support.annotation.VisibleForTesting;
 import android.support.annotation.WorkerThread;
 import android.text.TextUtils;
 import com.android.dialer.phonenumbercache.CachedNumberLookupService;
@@ -277,45 +278,29 @@ public class CallerInfoAsyncQuery {
     }
   }
 
-  private static final class DirectoryQueryCompleteListenerFactory {
+  @VisibleForTesting
+  static final class DirectoryQueryCompleteListenerFactory {
 
     private final OnQueryCompleteListener listener;
     private final Context context;
-    // Make sure listener to be called once and only once
-    private int count;
-    private boolean isListenerCalled;
+    // Directory lookups share AsyncQueryHandler's worker looper.
+    private int remainingQueries;
+    private boolean hasSelectedResult;
 
     DirectoryQueryCompleteListenerFactory(
         Context context, int size, OnQueryCompleteListener listener) {
-      count = size;
+      remainingQueries = size;
       this.listener = listener;
-      isListenerCalled = false;
       this.context = context;
     }
 
-    private void onDirectoryQueryComplete(
-        int token, Object cookie, CallerInfo ci, long directoryId) {
-      boolean shouldCallListener = false;
-      synchronized (this) {
-        count = count - 1;
-        if (!isListenerCalled && (ci.contactExists || count == 0)) {
-          isListenerCalled = true;
-          shouldCallListener = true;
-        }
-      }
-
-      // Don't call callback in synchronized block because mListener.onQueryComplete may
-      // take long time to complete
-      if (shouldCallListener && listener != null) {
-        addCallerInfoIntoCache(ci, directoryId);
-        listener.onQueryComplete(token, cookie, ci);
-      }
-    }
-
     private void addCallerInfoIntoCache(CallerInfo ci, long directoryId) {
+      if (!ci.contactExists) {
+        return;
+      }
       CachedNumberLookupService cachedNumberLookupService =
           PhoneNumberCache.get(context).getCachedNumberLookupService();
-      if (ci.contactExists && cachedNumberLookupService != null) {
+      if (cachedNumberLookupService != null) {
         // 1. Cache caller info
         CachedContactInfo cachedContactInfo =
             CallerInfoUtils.buildCachedContactInfo(cachedNumberLookupService, ci);
@@ -344,6 +329,8 @@ public class CallerInfoAsyncQuery {
     private class DirectoryQueryCompleteListener implements OnQueryCompleteListener {
 
       private final long directoryId;
+      // Set before this query's completion message is posted to the main thread.
+      private boolean selected;
 
       DirectoryQueryCompleteListener(long directoryId) {
         this.directoryId = directoryId;
@@ -351,14 +338,20 @@ public class CallerInfoAsyncQuery {
 
       @Override
       public void onDataLoaded(int token, Object cookie, CallerInfo ci) {
-        Log.d(LOG_TAG, "DirectoryQueryCompleteListener.onDataLoaded");
-        listener.onDataLoaded(token, cookie, ci);
+        remainingQueries--;
+        if (!hasSelectedResult && (ci.contactExists || remainingQueries == 0)) {
+          hasSelectedResult = true;
+          selected = true;
+          listener.onDataLoaded(token, cookie, ci);
+        }
       }
 
       @Override
       public void onQueryComplete(int token, Object cookie, CallerInfo ci) {
-        Log.d(LOG_TAG, "DirectoryQueryCompleteListener.onQueryComplete");
-        onDirectoryQueryComplete(token, cookie, ci, directoryId);
+        if (selected) {
+          addCallerInfoIntoCache(ci, directoryId);
+          listener.onQueryComplete(token, cookie, ci);
+        }
       }
     }
   }

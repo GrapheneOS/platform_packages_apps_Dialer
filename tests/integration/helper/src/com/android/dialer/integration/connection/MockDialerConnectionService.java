@@ -9,6 +9,7 @@ import android.telecom.Connection;
 import android.telecom.ConnectionRequest;
 import android.telecom.ConnectionService;
 import android.telecom.DisconnectCause;
+import android.telecom.PhoneAccount;
 import android.telecom.PhoneAccountHandle;
 import android.telecom.TelecomManager;
 import java.util.ArrayList;
@@ -28,9 +29,55 @@ import java.util.List;
 public final class MockDialerConnectionService extends ConnectionService {
   static final String EXTRA_ADDRESS_PRESENTATION =
       "com.android.dialer.integration.connection.ADDRESS_PRESENTATION";
+  static final String EXTRA_CALLER_DISPLAY_NAME =
+      "com.android.dialer.integration.connection.CALLER_DISPLAY_NAME";
   private static final long OUTGOING_CONNECTION_DELAY_MILLIS = 2000;
+  private static MockDialerConnectionService instance;
 
   private final List<TestConnection> connections = new ArrayList<>();
+
+  @Override
+  public void onCreate() {
+    super.onCreate();
+    instance = this;
+  }
+
+  @Override
+  public void onDestroy() {
+    instance = null;
+    super.onDestroy();
+  }
+
+  static void updateCallDisplayName(String number, String callerDisplayName) {
+    TestConnection connection = findConnection(number);
+    if (connection != null) {
+      connection.setCallerDisplayName(
+          callerDisplayName,
+          callerDisplayName == null
+              ? TelecomManager.PRESENTATION_UNKNOWN
+              : TelecomManager.PRESENTATION_ALLOWED);
+    }
+  }
+
+  static void updateCallAddressPresentation(String number, int presentation) {
+    TestConnection connection = findConnection(number);
+    if (connection != null) {
+      connection.setAddress(connection.getAddress(), presentation);
+    }
+  }
+
+  private static TestConnection findConnection(String number) {
+    if (instance == null || number == null) {
+      return null;
+    }
+    Uri address = Uri.fromParts(PhoneAccount.SCHEME_TEL, number, null);
+    for (TestConnection connection : instance.connections) {
+      if (address.equals(connection.getAddress())) {
+        return connection;
+      }
+    }
+    return null;
+  }
 
   @Override
   public Connection onCreateIncomingConnection(
@@ -74,7 +121,11 @@ public final class MockDialerConnectionService extends ConnectionService {
   private TestConnection createConnection(
       PhoneAccountHandle phoneAccountHandle, ConnectionRequest request) {
     TestConnection connection =
-        new TestConnection(this, request.getAddress(), addressPresentation(request));
+        new TestConnection(
+            this,
+            request.getAddress(),
+            addressPresentation(request),
+            callerDisplayName(request));
     connection.setPhoneAccountHandle(phoneAccountHandle);
     connections.add(connection);
     updateConferenceableConnections();
@@ -86,6 +137,11 @@ public final class MockDialerConnectionService extends ConnectionService {
     return extras == null
         ? TelecomManager.PRESENTATION_ALLOWED
         : extras.getInt(EXTRA_ADDRESS_PRESENTATION, TelecomManager.PRESENTATION_ALLOWED);
+  }
+
+  private static String callerDisplayName(ConnectionRequest request) {
+    Bundle extras = request.getExtras();
+    return extras == null ? null : extras.getString(EXTRA_CALLER_DISPLAY_NAME);
   }
 
   private void removeConnection(TestConnection connection) {
@@ -111,9 +167,16 @@ public final class MockDialerConnectionService extends ConnectionService {
   private static final class TestConnection extends Connection {
     private final MockDialerConnectionService service;
 
-    TestConnection(MockDialerConnectionService service, Uri address, int presentation) {
+    TestConnection(
+        MockDialerConnectionService service,
+        Uri address,
+        int presentation,
+        String callerDisplayName) {
       this.service = service;
       setAddress(address, presentation);
+      if (callerDisplayName != null) {
+        setCallerDisplayName(callerDisplayName, TelecomManager.PRESENTATION_ALLOWED);
+      }
       setConnectionCapabilities(
           CAPABILITY_HOLD
               | CAPABILITY_SUPPORT_HOLD

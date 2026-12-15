@@ -118,8 +118,12 @@ public class CallCardPresenter
 
   private DialerCall primary;
   private String primaryNumber;
+  private int primaryPresentation;
+  private String primaryCnapName;
   private DialerCall secondary;
   private String secondaryNumber;
+  private int secondaryPresentation;
+  private String secondaryCnapName;
   private ContactCacheEntry primaryContactInfo;
   private ContactCacheEntry secondaryContactInfo;
   private boolean isFullscreen = false;
@@ -290,12 +294,34 @@ public class CallCardPresenter
     final boolean secondaryChanged =
         !(DialerCall.areSame(this.secondary, secondary)
             && TextUtils.equals(this.secondaryNumber, secondaryNumber));
+    int primaryPresentation =
+        primary == null ? -1 : CallerInfoUtils.getEffectiveNumberPresentation(context, primary);
+    int secondaryPresentation =
+        secondary == null ? -1 : CallerInfoUtils.getEffectiveNumberPresentation(context, secondary);
+    String primaryCnapName =
+        primary == null
+            ? null
+            : CallerInfoUtils.getCnapNameForDisplay(primary, primaryPresentation);
+    String secondaryCnapName =
+        secondary == null
+            ? null
+            : CallerInfoUtils.getCnapNameForDisplay(secondary, secondaryPresentation);
+    boolean primaryDisplayChanged =
+        this.primaryPresentation != primaryPresentation
+            || !TextUtils.equals(this.primaryCnapName, primaryCnapName);
+    boolean secondaryDisplayChanged =
+        this.secondaryPresentation != secondaryPresentation
+            || !TextUtils.equals(this.secondaryCnapName, secondaryCnapName);
 
     this.secondary = secondary;
     this.secondaryNumber = secondaryNumber;
+    this.secondaryPresentation = secondaryPresentation;
+    this.secondaryCnapName = secondaryCnapName;
     DialerCall previousPrimary = this.primary;
     this.primary = primary;
     this.primaryNumber = primaryNumber;
+    this.primaryPresentation = primaryPresentation;
+    this.primaryCnapName = primaryCnapName;
 
     if (this.primary != null) {
       inCallScreen.updateInCallScreenColors();
@@ -318,6 +344,8 @@ public class CallCardPresenter
       primaryContactInfo = ContactInfoCache.buildCacheEntryFromCall(context, this.primary);
       updatePrimaryDisplayInfo();
       maybeStartSearch(this.primary, true);
+    } else if (primaryDisplayChanged) {
+      maybeStartSearch(this.primary, true);
     }
 
     if (previousPrimary != null && this.primary == null) {
@@ -335,6 +363,8 @@ public class CallCardPresenter
         updateSecondaryDisplayInfo();
         maybeStartSearch(this.secondary, false);
       }
+    } else if (secondaryDisplayChanged) {
+      maybeStartSearch(this.secondary, false);
     }
 
     // Set the call state

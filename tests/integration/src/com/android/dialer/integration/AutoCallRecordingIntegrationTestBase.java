@@ -54,6 +54,7 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -93,6 +94,10 @@ abstract class AutoCallRecordingIntegrationTestBase {
       "com.android.dialer.integration.connection.REGISTER";
   private static final String ACTION_ADD_INCOMING_CALL =
       "com.android.dialer.integration.connection.ADD_INCOMING_CALL";
+  private static final String ACTION_UPDATE_CALLER_DISPLAY_NAME =
+      "com.android.dialer.integration.connection.UPDATE_CALLER_DISPLAY_NAME";
+  private static final String ACTION_UPDATE_ADDRESS_PRESENTATION =
+      "com.android.dialer.integration.connection.UPDATE_ADDRESS_PRESENTATION";
   private static final String ACTION_PREPARE_NEXT_RECORDING_FAILURE =
       "com.android.dialer.callrecord.PREPARE_NEXT_RECORDING_FAILURE";
   private static final String ACTION_PREPARE_NEXT_RECORDING_FINISH_FAILURE =
@@ -129,7 +134,7 @@ abstract class AutoCallRecordingIntegrationTestBase {
     instrumentation = InstrumentationRegistry.getInstrumentation();
     testContext = instrumentation.getContext();
     targetContext = instrumentation.getTargetContext();
-    ContactInfoCache.getInstance(targetContext).clearCache();
+    instrumentation.runOnMainSync(() -> ContactInfoCache.getInstance(targetContext).clearCache());
     telecomManager = targetContext.getSystemService(TelecomManager.class);
     assumeTrue(telecomManager != null);
     notificationManager = targetContext.getSystemService(NotificationManager.class);
@@ -189,7 +194,7 @@ abstract class AutoCallRecordingIntegrationTestBase {
       writeCallRecordingPreferences(originalPreferences);
     }
     cleanupContactsCreatedByTest();
-    ContactInfoCache.getInstance(targetContext).clearCache();
+    instrumentation.runOnMainSync(() -> ContactInfoCache.getInstance(targetContext).clearCache());
     restoreTargetPermissions();
   }
 
@@ -203,9 +208,27 @@ abstract class AutoCallRecordingIntegrationTestBase {
   }
 
   protected void addIncomingCall(String number) throws Exception {
-    shell(
+    addIncomingCall(number, null);
+  }
+
+  protected void addIncomingCall(String number, String callerDisplayName) throws Exception {
+    sendConnectionCommand(ACTION_ADD_INCOMING_CALL, number, callerDisplayName, null);
+  }
+
+  protected void updateCallDisplayName(String number, String callerDisplayName) throws Exception {
+    sendConnectionCommand(ACTION_UPDATE_CALLER_DISPLAY_NAME, number, callerDisplayName, null);
+  }
+
+  protected void updateCallAddressPresentation(String number, int presentation) throws Exception {
+    sendConnectionCommand(ACTION_UPDATE_ADDRESS_PRESENTATION, number, null, presentation);
+  }
+
+  private void sendConnectionCommand(
+      String action, String number, String callerDisplayName, Integer presentation)
+      throws Exception {
+    String command =
         "am broadcast -a "
-            + ACTION_ADD_INCOMING_CALL
+            + action
             + " -n "
             + CONNECTION_SERVICE_PACKAGE
             + "/"
@@ -213,7 +236,18 @@ abstract class AutoCallRecordingIntegrationTestBase {
             + " --es account_id "
             + ACCOUNT_ID
             + " --es number "
-            + number);
+            + number;
+    if (callerDisplayName != null) {
+      // executeShellCommand splits on whitespace without interpreting shell quotes. The prefix
+      // also gives the empty string a nonempty argument.
+      String encodedName =
+          Base64.getUrlEncoder().encodeToString(callerDisplayName.getBytes(StandardCharsets.UTF_8));
+      command += " --es caller_display_name b64:" + encodedName;
+    }
+    if (presentation != null) {
+      command += " --ei presentation " + presentation;
+    }
+    shell(command);
     waitOnTelecomHandlers();
   }
 
@@ -471,6 +505,26 @@ abstract class AutoCallRecordingIntegrationTestBase {
         () -> hasCallNotificationVerificationText(expectedText));
   }
 
+  protected void waitForIncomingCallNotificationTitle(String expectedTitle) throws Exception {
+    waitUntil(
+        "incoming call notification to show title: " + expectedTitle,
+        () -> incomingCallNotificationTitles().contains(expectedTitle));
+  }
+
+  protected List<String> incomingCallNotificationTitles() {
+    List<String> titles = new ArrayList<>();
+    for (StatusBarNotification entry : notificationManager.getActiveNotifications()) {
+      Bundle extras = entry.getNotification().extras;
+      if (isRecentDialerNotification(entry)
+          && extras != null
+          && extras.getInt(Notification.EXTRA_CALL_TYPE)
+              == Notification.CallStyle.CALL_TYPE_INCOMING) {
+        addText(titles, extras.getCharSequence(Notification.EXTRA_TITLE));
+      }
+    }
+    return titles;
+  }
+
   protected void waitForDialerNotificationText(String expectedText, String expectedChannelId)
       throws Exception {
     waitUntil(
@@ -524,7 +578,7 @@ abstract class AutoCallRecordingIntegrationTestBase {
     return false;
   }
 
-  private List<String> callNotificationTexts() {
+  protected List<String> callNotificationTexts() {
     return recentDialerNotificationTexts(true /* callsOnly */, null /* expectedChannelId */);
   }
 

@@ -28,7 +28,6 @@ import android.os.Trace;
 import android.provider.ContactsContract.CommonDataKinds.Phone;
 import android.provider.ContactsContract.Contacts;
 import android.provider.ContactsContract.DisplayNameSources;
-import android.support.annotation.AnyThread;
 import android.support.annotation.MainThread;
 import android.support.annotation.NonNull;
 import android.support.annotation.Nullable;
@@ -47,6 +46,7 @@ import com.android.dialer.common.Assert;
 import com.android.dialer.common.concurrent.DialerExecutor;
 import com.android.dialer.common.concurrent.DialerExecutor.Worker;
 import com.android.dialer.common.concurrent.DialerExecutorComponent;
+import com.android.dialer.common.concurrent.ThreadUtil;
 import com.android.dialer.logging.ContactLookupResult;
 import com.android.dialer.logging.ContactSource;
 import com.android.dialer.oem.CequintCallerIdManager;
@@ -73,21 +73,19 @@ import org.json.JSONObject;
 /**
  * Class responsible for querying Contact Information for DialerCall objects. Can perform
  * asynchronous requests to the Contact Provider for information as well as respond synchronously
- * for any data that it currently has cached from previous queries. This class always gets called
- * from the UI thread so it does not need thread protection.
+ * for any data that it currently has cached from previous queries.
  */
 public class ContactInfoCache implements OnImageLoadCompleteListener {
 
   private static final String TAG = ContactInfoCache.class.getSimpleName();
+  private static final int CONTACT_QUERY_TOKEN = -1;
   private static final int TOKEN_UPDATE_PHOTO_FOR_CALL_STATE = 0;
   private static ContactInfoCache cache = null;
   private final Context context;
   private final PhoneNumberService phoneNumberService;
-  // Cache info map needs to be thread-safe since it could be modified by both main thread and
-  // worker thread.
+  // Synchronize on infoMap when changing the current query or publishing its results.
   private final ConcurrentHashMap<String, ContactCacheEntry> infoMap = new ConcurrentHashMap<>();
   private final Map<String, Set<ContactInfoCacheCallback>> callBacks = new ArrayMap<>();
-  private int queryId;
   private final DialerExecutor<CnapInformationWrapper> cachedNumberLookupExecutor;
 
   private static class CachedNumberLookupWorker implements Worker<CnapInformationWrapper, Void> {
@@ -147,7 +145,8 @@ public class ContactInfoCache implements OnImageLoadCompleteListener {
 
     // TODO: get rid of caller info.
     final CallerInfo info = CallerInfoUtils.buildCallerInfo(context, call);
-    ContactInfoCache.populateCacheEntry(context, info, entry, call.getNumberPresentation());
+    populateCacheEntry(context, info, entry, info.numberPresentation);
+    entry.updateCnapName(call, info.numberPresentation);
     return entry;
   }
 
@@ -200,7 +199,7 @@ public class ContactInfoCache implements OnImageLoadCompleteListener {
       // (Typically, we promote the phone number up to the "name" slot
       // onscreen, and possibly display a descriptive string in the
       // "number" slot.)
-      if (TextUtils.isEmpty(number) && TextUtils.isEmpty(info.cnapName)) {
+      if (TextUtils.isEmpty(number)) {
         // No name *or* number! Display a generic "unknown" string
         // (or potentially some other default based on the presentation.)
         displayName = getPresentationString(context, presentation, info.callSubject);
@@ -211,18 +210,6 @@ public class ContactInfoCache implements OnImageLoadCompleteListener {
         // network behavior
         displayName = getPresentationString(context, presentation, info.callSubject);
         Log.d(TAG, "  ==> presentation not allowed! displayName = " + displayName);
-      } else if (!TextUtils.isEmpty(info.cnapName)) {
-        // No name, but we do have a valid CNAP name, so use that.
-        displayName = info.cnapName;
-        info.name = info.cnapName;
-        displayNumber = PhoneNumberHelper.formatNumber(context, number, info.countryIso);
-        Log.d(
-            TAG,
-            "  ==> cnapName available: displayName '"
-                + displayName
-                + "', displayNumber '"
-                + displayNumber
-                + "'");
       } else {
         // No name; all we have is a number. This is the typical
         // case when an incoming call doesn't match any contact,
@@ -266,12 +253,17 @@ public class ContactInfoCache implements OnImageLoadCompleteListener {
     }
 
     cce.namePrimary = displayName;
+    cce.nameWithoutCnap = displayName;
+    cce.canUseCnapName =
+        presentation == TelecomManager.PRESENTATION_ALLOWED
+            && !info.isEmergencyNumber()
+            && !info.isVoiceMailNumber()
+            && TextUtils.isEmpty(info.name);
     cce.number = displayNumber;
     cce.location = info.geoDescription;
     cce.label = label;
     cce.isSipCall = isSipCall;
     cce.userType = info.userType;
-    cce.originalPhoneNumber = info.phoneNumber;
     cce.normalizedNumber = info.normalizedNumber;
     cce.shouldShowLocation = info.shouldShowGeoDescription;
     cce.isEmergencyNumber = info.isEmergencyNumber();
@@ -301,8 +293,15 @@ public class ContactInfoCache implements OnImageLoadCompleteListener {
     return name;
   }
 
-  ContactCacheEntry getInfo(String callId) {
-    return infoMap.get(callId);
+  @MainThread
+  ContactCacheEntry getInfo(DialerCall call) {
+    ContactCacheEntry entry = infoMap.get(call.getId());
+    int presentation = CallerInfoUtils.getEffectiveNumberPresentation(context, call);
+    if (entry == null || entry.queryToken.presentation != presentation) {
+      return null;
+    }
+    entry.updateCnapName(call, presentation);
+    return entry;
   }
 
   private static final class CnapInformationWrapper {
@@ -342,9 +341,6 @@ public class ContactInfoCache implements OnImageLoadCompleteListener {
 
   /**
    * Requests contact data for the DialerCall object passed in. Returns the data through callback.
-   * If callback is null, no response is made, however the query is still performed and cached.
-   *
-   * @param callback The function to call back when the call is found. Can be null.
    */
   @MainThread
   public void findInfo(
@@ -355,169 +351,97 @@ public class ContactInfoCache implements OnImageLoadCompleteListener {
     Assert.isMainThread();
     Objects.requireNonNull(callback);
 
-    Trace.beginSection("prepare callback");
     final String callId = call.getId();
-    final ContactCacheEntry cacheEntry = infoMap.get(callId);
-    Set<ContactInfoCacheCallback> callBacks = this.callBacks.get(callId);
-
-    // We need to force a new query if phone number has changed.
-    boolean forceQuery = needForceQuery(call, cacheEntry);
-    Trace.endSection();
-    Log.d(TAG, "findInfo: callId = " + callId + "; forceQuery = " + forceQuery);
-
-    // If we have a previously obtained intermediate result return that now except needs
-    // force query.
-    if (cacheEntry != null && !forceQuery) {
-      Log.d(
-          TAG,
-          "Contact lookup. In memory cache hit; lookup "
-              + (callBacks == null ? "complete" : "still running"));
-      callback.onContactInfoComplete(callId, cacheEntry);
-      // If no other callbacks are in flight, we're done.
-      if (callBacks == null) {
-        Trace.endSection();
+    final int presentation = CallerInfoUtils.getEffectiveNumberPresentation(context, call);
+    final CallerInfoQueryToken queryToken = new CallerInfoQueryToken(call, presentation);
+    try {
+      ContactCacheEntry cachedEntry = infoMap.get(callId);
+      if (cachedEntry != null
+          && cachedEntry.queryToken.presentation == presentation
+          && (call.isConferenceCall()
+              || TextUtils.equals(cachedEntry.queryToken.number, queryToken.number))) {
+        Set<ContactInfoCacheCallback> callbacks = callBacks.get(callId);
+        if (callbacks != null) {
+          callbacks.add(callback);
+        }
+        cachedEntry.updateCnapName(call, presentation);
+        callback.onContactInfoComplete(callId, cachedEntry);
         return;
       }
-    }
 
-    // If the entry already exists, add callback
-    if (callBacks != null) {
-      Log.d(TAG, "Another query is in progress, add callback only.");
-      callBacks.add(callback);
-      if (!forceQuery) {
-        Log.d(TAG, "No need to query again, just return and wait for existing query to finish");
-        Trace.endSection();
-        return;
+      callBacks.computeIfAbsent(callId, id -> new ArraySet<>()).add(callback);
+      CallerInfo callerInfo = CallerInfoUtils.buildCallerInfo(context, call);
+      boolean willQuery =
+          presentation == TelecomManager.PRESENTATION_ALLOWED
+              && PermissionsUtil.hasContactsReadPermissions(context);
+      ContactCacheEntry initialEntry = buildEntry(context, callerInfo, presentation);
+      initialEntry.hasPendingContactLookup = willQuery;
+      initialEntry.updateCnapName(call, presentation);
+      synchronized (infoMap) {
+        cachedEntry = infoMap.get(callId);
+        // Keep the existing display during a number-only requery to avoid flicker. A change in
+        // presentation must discard all previous identity data before notifying any listener.
+        if (willQuery
+            && cachedEntry != null
+            && cachedEntry.queryToken.presentation == presentation) {
+          cachedEntry.queryToken = queryToken;
+          cachedEntry.hasPendingContactLookup = true;
+          initialEntry = null;
+        } else {
+          initialEntry.queryToken = queryToken;
+          infoMap.put(callId, initialEntry);
+        }
       }
-    } else {
-      Log.d(TAG, "Contact lookup. In memory cache miss; searching provider.");
-      // New lookup
-      callBacks = new ArraySet<>();
-      callBacks.add(callback);
-      this.callBacks.put(callId, callBacks);
-    }
-
-    Trace.beginSection("prepare query");
-    /**
-     * Performs a query for caller information. Save any immediate data we get from the query. An
-     * asynchronous query may also be made for any data that we do not already have. Some queries,
-     * such as those for voicemail and emergency call information, will not perform an additional
-     * asynchronous query.
-     */
-    final CallerInfoQueryToken queryToken = new CallerInfoQueryToken(queryId, callId);
-    queryId++;
-    final CallerInfo callerInfo =
-        CallerInfoUtils.getCallerInfoForCall(
+      if (initialEntry != null) {
+        sendInfoNotifications(callId, initialEntry, !willQuery);
+      }
+      if (willQuery && getEntryForQuery(queryToken) != null) {
+        // noinspection MissingPermission
+        CallerInfoAsyncQuery.startQuery(
+            CONTACT_QUERY_TOKEN,
             context,
-            call,
-            new DialerCallCookieWrapper(callId, call.getNumberPresentation(), call.getCnapName()),
-            new FindInfoCallback(isIncoming, queryToken));
-    Trace.endSection();
-
-    if (cacheEntry != null) {
-      // We should not override the old cache item until the new query is
-      // back. We should only update the queryId. Otherwise, we may see
-      // flicker of the name and image (old cache -> new cache before query
-      // -> new cache after query)
-      cacheEntry.queryId = queryToken.queryId;
-      Log.d(TAG, "There is an existing cache. Do not override until new query is back");
-    } else {
-      ContactCacheEntry initialCacheEntry =
-          updateCallerInfoInCacheOnAnyThread(
-              callId, call.getNumberPresentation(), callerInfo, false, queryToken);
-      initialCacheEntry.hasPendingContactLookup = willQueryLocalContacts(callerInfo);
-      sendInfoNotifications(callId, initialCacheEntry);
+            callerInfo,
+            new FindInfoCallback(isIncoming, queryToken, callerInfo.cnapName),
+            null);
+      }
+    } finally {
+      Trace.endSection();
     }
-    Trace.endSection();
   }
 
-  private boolean willQueryLocalContacts(CallerInfo callerInfo) {
-    return callerInfo.numberPresentation == TelecomManager.PRESENTATION_ALLOWED
-        && PermissionsUtil.hasContactsReadPermissions(context);
-  }
-
-  @AnyThread
-  private ContactCacheEntry updateCallerInfoInCacheOnAnyThread(
-      String callId,
-      int numberPresentation,
-      CallerInfo callerInfo,
-      boolean didLocalLookup,
-      CallerInfoQueryToken queryToken) {
-    Trace.beginSection("ContactInfoCache.updateCallerInfoInCacheOnAnyThread");
-    Log.d(
-        TAG,
-        "updateCallerInfoInCacheOnAnyThread: callId = "
-            + callId
-            + "; queryId = "
-            + queryToken.queryId
-            + "; didLocalLookup = "
-            + didLocalLookup);
-
-    ContactCacheEntry existingCacheEntry = infoMap.get(callId);
-    Log.d(TAG, "Existing cacheEntry in hashMap " + existingCacheEntry);
+  @WorkerThread
+  private void storeContactResult(CallerInfo callerInfo, CallerInfoQueryToken queryToken) {
+    ContactCacheEntry existingCacheEntry = getEntryForQuery(queryToken);
+    if (existingCacheEntry == null) {
+      return;
+    }
 
     // Mark it as emergency/voicemail if the cache exists and was emergency/voicemail before the
     // number changed.
-    if (existingCacheEntry != null) {
-      if (existingCacheEntry.isEmergencyNumber) {
-        callerInfo.markAsEmergency(context);
-      } else if (existingCacheEntry.isVoicemailNumber) {
-        callerInfo.markAsVoiceMail(context);
-      }
+    if (existingCacheEntry.isEmergencyNumber) {
+      callerInfo.markAsEmergency(context);
+    } else if (existingCacheEntry.isVoicemailNumber) {
+      callerInfo.markAsVoiceMail(context);
     }
 
-    int presentationMode = numberPresentation;
-    if (callerInfo.contactExists
-        || callerInfo.isEmergencyNumber()
-        || callerInfo.isVoiceMailNumber()) {
-      presentationMode = TelecomManager.PRESENTATION_ALLOWED;
-    }
-
-    // We always replace the entry. The only exception is the same photo case.
-    ContactCacheEntry cacheEntry = buildEntry(context, callerInfo, presentationMode);
-    cacheEntry.queryId = queryToken.queryId;
-
-    if (didLocalLookup) {
-      // didLocalLookup normally comes from CallerInfoAsyncQuery's worker callback. If this method is
-      // reused from the main thread, keep the cache update but avoid fallback number parsing there.
-      if (!Looper.getMainLooper().equals(Looper.myLooper())) {
-        populateNormalizedNumber(context, callerInfo, cacheEntry);
+    ContactCacheEntry cacheEntry = buildEntry(context, callerInfo, queryToken.presentation);
+    cacheEntry.queryToken = queryToken;
+    cacheEntry.hasPendingContactLookup = true;
+    populateNormalizedNumber(context, callerInfo, cacheEntry);
+    synchronized (infoMap) {
+      existingCacheEntry = getEntryForQuery(queryToken);
+      if (existingCacheEntry == null) {
+        return;
       }
-      if (cacheEntry.displayPhotoUri != null) {
-        // When the difference between 2 numbers is only the prefix (e.g. + or IDD),
-        // we will still trigger force query so that the number can be updated on
-        // the calling screen. We need not query the image again if the previous
-        // query already has the image to avoid flickering.
-        if (existingCacheEntry != null
-            && existingCacheEntry.displayPhotoUri != null
-            && existingCacheEntry.displayPhotoUri.equals(cacheEntry.displayPhotoUri)
-            && existingCacheEntry.photo != null) {
-          Log.d(TAG, "Same picture. Do not need start image load.");
-          cacheEntry.photo = existingCacheEntry.photo;
-          cacheEntry.photoType = existingCacheEntry.photoType;
-          return cacheEntry;
-        }
-
-        Log.d(TAG, "Contact lookup. Local contact found, starting image load");
-        // Load the image with a callback to update the image state.
-        // When the load is finished, onImageLoadComplete() will be called.
-        cacheEntry.hasPendingQuery = true;
-        ContactsAsyncHelper.startObtainPhotoAsync(
-            TOKEN_UPDATE_PHOTO_FOR_CALL_STATE,
-            context,
-            cacheEntry.displayPhotoUri,
-            ContactInfoCache.this,
-            queryToken);
+      // A change in number formatting can resolve to the same contact photo.
+      if (cacheEntry.displayPhotoUri != null
+          && cacheEntry.displayPhotoUri.equals(existingCacheEntry.displayPhotoUri)
+          && existingCacheEntry.photo != null) {
+        cacheEntry.photo = existingCacheEntry.photo;
+        cacheEntry.photoType = existingCacheEntry.photoType;
       }
-      Log.d(TAG, "put entry into map: " + cacheEntry);
-      infoMap.put(callId, cacheEntry);
-    } else {
-      // Don't overwrite if there is existing cache.
-      Log.d(TAG, "put entry into map if not exists: " + cacheEntry);
-      infoMap.putIfAbsent(callId, cacheEntry);
+      infoMap.put(queryToken.callId, cacheEntry);
     }
-    Trace.endSection();
-    return cacheEntry;
   }
 
   @WorkerThread
@@ -597,44 +521,23 @@ public class ContactInfoCache implements OnImageLoadCompleteListener {
   @Override
   public void onImageLoaded(int token, Drawable photo, Bitmap photoIcon, Object cookie) {
     Assert.isWorkerThread();
-    CallerInfoQueryToken myCookie = (CallerInfoQueryToken) cookie;
-    final String callId = myCookie.callId;
-    final int queryId = myCookie.queryId;
-    if (!isWaitingForThisQuery(callId, queryId)) {
-      return;
-    }
-    loadImage(photo, photoIcon, cookie);
-  }
+    CallerInfoQueryToken queryToken = (CallerInfoQueryToken) cookie;
+    synchronized (infoMap) {
+      ContactCacheEntry entry = getEntryForQuery(queryToken);
+      if (entry == null) {
+        return;
+      }
 
-  private void loadImage(Drawable photo, Bitmap photoIcon, Object cookie) {
-    Log.d(TAG, "Image load complete with context: ", context);
-    // TODO: may be nice to update the image view again once the newer one
-    // is available on contacts database.
-    CallerInfoQueryToken myCookie = (CallerInfoQueryToken) cookie;
-    final String callId = myCookie.callId;
-    ContactCacheEntry entry = infoMap.get(callId);
-
-    if (entry == null) {
-      Log.e(TAG, "Image Load received for empty search entry.");
-      clearCallbacks(callId);
-      return;
-    }
-
-    Log.d(TAG, "setting photo for entry: ", entry);
-
-    // Conference call icons are being handled in CallCardPresenter.
-    if (photo != null) {
-      Log.v(TAG, "direct drawable: ", photo);
-      entry.photo = photo;
-      entry.photoType = ContactPhotoType.CONTACT;
-    } else if (photoIcon != null) {
-      Log.v(TAG, "photo icon: ", photoIcon);
-      entry.photo = new BitmapDrawable(context.getResources(), photoIcon);
-      entry.photoType = ContactPhotoType.CONTACT;
-    } else {
-      Log.v(TAG, "unknown photo");
-      entry.photo = null;
-      entry.photoType = ContactPhotoType.DEFAULT_PLACEHOLDER;
+      if (photo != null) {
+        entry.photo = photo;
+        entry.photoType = ContactPhotoType.CONTACT;
+      } else if (photoIcon != null) {
+        entry.photo = new BitmapDrawable(context.getResources(), photoIcon);
+        entry.photoType = ContactPhotoType.CONTACT;
+      } else {
+        entry.photo = null;
+        entry.photoType = ContactPhotoType.DEFAULT_PLACEHOLDER;
+      }
     }
   }
 
@@ -646,22 +549,30 @@ public class ContactInfoCache implements OnImageLoadCompleteListener {
   @Override
   public void onImageLoadComplete(int token, Drawable photo, Bitmap photoIcon, Object cookie) {
     Assert.isMainThread();
-    CallerInfoQueryToken myCookie = (CallerInfoQueryToken) cookie;
-    final String callId = myCookie.callId;
-    final int queryId = myCookie.queryId;
-    if (!isWaitingForThisQuery(callId, queryId)) {
+    CallerInfoQueryToken queryToken = (CallerInfoQueryToken) cookie;
+    ContactCacheEntry entry = getCurrentEntryForQuery(queryToken);
+    if (entry == null) {
       return;
     }
-    sendImageNotifications(callId, infoMap.get(callId));
-
-    clearCallbacks(callId);
+    final Set<ContactInfoCacheCallback> callbacks = callBacks.remove(queryToken.callId);
+    if (callbacks != null && entry.photo != null) {
+      for (ContactInfoCacheCallback callback : callbacks) {
+        if (getEntryForQuery(queryToken) != entry) {
+          return;
+        }
+        callback.onImageLoadComplete(queryToken.callId, entry);
+      }
+    }
   }
 
   /** Blows away the stored cache values. */
+  @MainThread
   public void clearCache() {
-    infoMap.clear();
+    Assert.isMainThread();
+    synchronized (infoMap) {
+      infoMap.clear();
+    }
     callBacks.clear();
-    queryId = 0;
   }
 
   private ContactCacheEntry buildEntry(Context context, CallerInfo info, int presentation) {
@@ -701,33 +612,24 @@ public class ContactInfoCache implements OnImageLoadCompleteListener {
 
   /** Sends the updated information to call the callbacks for the entry. */
   @MainThread
-  private void sendInfoNotifications(String callId, ContactCacheEntry entry) {
+  private void sendInfoNotifications(String callId, ContactCacheEntry entry, boolean complete) {
     Trace.beginSection("ContactInfoCache.sendInfoNotifications");
     Assert.isMainThread();
-    final Set<ContactInfoCacheCallback> callBacks = this.callBacks.get(callId);
-    if (callBacks != null) {
-      for (ContactInfoCacheCallback callBack : callBacks) {
-        callBack.onContactInfoComplete(callId, entry);
+    final Set<ContactInfoCacheCallback> callbacks =
+        complete ? callBacks.remove(callId) : callBacks.get(callId);
+    CallerInfoQueryToken queryToken = entry.queryToken;
+    try {
+      if (callbacks != null) {
+        for (ContactInfoCacheCallback callback : new ArraySet<>(callbacks)) {
+          if (getEntryForQuery(queryToken) != entry) {
+            return;
+          }
+          callback.onContactInfoComplete(callId, entry);
+        }
       }
+    } finally {
+      Trace.endSection();
     }
-    Trace.endSection();
-  }
-
-  @MainThread
-  private void sendImageNotifications(String callId, ContactCacheEntry entry) {
-    Trace.beginSection("ContactInfoCache.sendImageNotifications");
-    Assert.isMainThread();
-    final Set<ContactInfoCacheCallback> callBacks = this.callBacks.get(callId);
-    if (callBacks != null && entry.photo != null) {
-      for (ContactInfoCacheCallback callBack : callBacks) {
-        callBack.onImageLoadComplete(callId, entry);
-      }
-    }
-    Trace.endSection();
-  }
-
-  private void clearCallbacks(String callId) {
-    callBacks.remove(callId);
   }
 
   /** Callback interface for the contact query. */
@@ -743,15 +645,14 @@ public class ContactInfoCache implements OnImageLoadCompleteListener {
 
     public String namePrimary;
     public String nameAlternative;
+    private String nameWithoutCnap;
+    private boolean canUseCnapName;
     public String number;
     public String location;
     public String label;
     public Drawable photo;
     @ContactPhotoType int photoType;
     boolean isSipCall;
-    // Note in cache entry whether this is a pending async loading action to know whether to
-    // wait for its callback or not.
-    boolean hasPendingQuery;
     boolean hasPendingContactLookup;
     /** Either a display photo or a thumbnail URI. */
     Uri displayPhotoUri;
@@ -761,10 +662,7 @@ public class ContactInfoCache implements OnImageLoadCompleteListener {
     public ContactLookupResult.Type contactLookupResult = ContactLookupResult.Type.NOT_FOUND;
     public long userType = ContactsUtils.USER_TYPE_CURRENT;
     Uri contactRingtoneUri;
-    /** Query id to identify the query session. */
-    int queryId;
-    /** The phone number without any changes to display to the user (ex: cnap...) */
-    String originalPhoneNumber;
+    private volatile CallerInfoQueryToken queryToken;
     String normalizedNumber;
 
     boolean shouldShowLocation;
@@ -772,6 +670,14 @@ public class ContactInfoCache implements OnImageLoadCompleteListener {
     boolean isBusiness;
     boolean isEmergencyNumber;
     boolean isVoicemailNumber;
+
+    /** Resolves the carrier fallback on the main thread using the current Telecom details. */
+    private void updateCnapName(DialerCall call, int presentation) {
+      if (canUseCnapName) {
+        String cnapName = CallerInfoUtils.getCnapNameForDisplay(call, presentation);
+        namePrimary = cnapName == null ? nameWithoutCnap : cnapName;
+      }
+    }
 
     public boolean isLocalContact() {
       return contactLookupResult == ContactLookupResult.Type.LOCAL_CONTACT;
@@ -816,10 +722,6 @@ public class ContactInfoCache implements OnImageLoadCompleteListener {
           + userType
           + ", contactRingtoneUri="
           + contactRingtoneUri
-          + ", queryId="
-          + queryId
-          + ", originalPhoneNumber="
-          + originalPhoneNumber
           + ", normalizedNumber="
           + MoreStrings.toSafeString(normalizedNumber)
           + ", shouldShowLocation="
@@ -832,100 +734,88 @@ public class ContactInfoCache implements OnImageLoadCompleteListener {
     }
   }
 
-  private static final class DialerCallCookieWrapper {
-    final String callId;
-    final int numberPresentation;
-    final String cnapName;
-
-    DialerCallCookieWrapper(String callId, int numberPresentation, String cnapName) {
-      this.callId = callId;
-      this.numberPresentation = numberPresentation;
-      this.cnapName = cnapName;
-    }
-  }
-
   private class FindInfoCallback implements OnQueryCompleteListener {
 
     private final boolean isIncoming;
     private final CallerInfoQueryToken queryToken;
+    private final String cnapName;
 
-    FindInfoCallback(boolean isIncoming, CallerInfoQueryToken queryToken) {
+    FindInfoCallback(boolean isIncoming, CallerInfoQueryToken queryToken, String cnapName) {
       this.isIncoming = isIncoming;
       this.queryToken = queryToken;
+      this.cnapName = cnapName;
     }
 
     @Override
     public void onDataLoaded(int token, Object cookie, CallerInfo ci) {
       Assert.isWorkerThread();
-      DialerCallCookieWrapper cw = (DialerCallCookieWrapper) cookie;
-      if (!isWaitingForThisQuery(cw.callId, queryToken.queryId)) {
+      if (getEntryForQuery(queryToken) == null) {
         return;
       }
       long start = SystemClock.uptimeMillis();
-      maybeUpdateFromCequintCallerId(ci, cw.cnapName, isIncoming);
+      maybeUpdateFromCequintCallerId(ci, cnapName, isIncoming);
       long time = SystemClock.uptimeMillis() - start;
       Log.d(TAG, "Cequint Caller Id look up takes " + time + " ms.");
-      updateCallerInfoInCacheOnAnyThread(cw.callId, cw.numberPresentation, ci, true, queryToken);
+      storeContactResult(ci, queryToken);
     }
 
     @Override
     public void onQueryComplete(int token, Object cookie, CallerInfo callerInfo) {
       Trace.beginSection("ContactInfoCache.FindInfoCallback.onQueryComplete");
       Assert.isMainThread();
-      DialerCallCookieWrapper cw = (DialerCallCookieWrapper) cookie;
-      String callId = cw.callId;
-      if (!isWaitingForThisQuery(cw.callId, queryToken.queryId)) {
-        Trace.endSection();
-        return;
-      }
-      ContactCacheEntry cacheEntry = infoMap.get(callId);
-      // This may happen only when InCallPresenter attempt to cleanup.
+      String callId = queryToken.callId;
+      ContactCacheEntry cacheEntry = getCurrentEntryForQuery(queryToken);
       if (cacheEntry == null) {
-        Log.w(TAG, "Contact lookup done, but cache entry is not found.");
-        clearCallbacks(callId);
         Trace.endSection();
         return;
       }
+      cacheEntry.hasPendingContactLookup = false;
       // Before issuing a request for more data from other services, we only check that the
       // contact wasn't found in the local DB.  We don't check the if the cache entry already
       // has a name because we allow overriding cnap data with data from other services.
       if (!callerInfo.contactExists && phoneNumberService != null) {
-        Log.d(TAG, "Contact lookup. Local contacts miss, checking remote");
-        final PhoneNumberServiceListener listener =
-            new PhoneNumberServiceListener(callId, queryToken.queryId);
-        cacheEntry.hasPendingQuery = true;
-        phoneNumberService.getPhoneNumberInfo(cacheEntry.number, listener);
-      }
-      sendInfoNotifications(callId, cacheEntry);
-      if (!cacheEntry.hasPendingQuery) {
-        if (callerInfo.contactExists) {
-          Log.d(TAG, "Contact lookup done. Local contact found, no image.");
-        } else {
-          Log.d(
-              TAG,
-              "Contact lookup done. Local contact not found and"
-                  + " no remote lookup service available.");
+        sendInfoNotifications(callId, cacheEntry, false);
+        if (getEntryForQuery(queryToken) == cacheEntry) {
+          phoneNumberService.getPhoneNumberInfo(
+              cacheEntry.number, new PhoneNumberServiceListener(queryToken));
         }
-        clearCallbacks(callId);
+      } else {
+        boolean loadPhoto = cacheEntry.displayPhotoUri != null && cacheEntry.photo == null;
+        if (loadPhoto) {
+          ContactsAsyncHelper.startObtainPhotoAsync(
+              TOKEN_UPDATE_PHOTO_FOR_CALL_STATE,
+              context,
+              cacheEntry.displayPhotoUri,
+              ContactInfoCache.this,
+              queryToken);
+        }
+        sendInfoNotifications(callId, cacheEntry, !loadPhoto);
       }
       Trace.endSection();
     }
   }
 
-  class PhoneNumberServiceListener implements PhoneNumberService.NumberLookupListener {
+  private class PhoneNumberServiceListener implements PhoneNumberService.NumberLookupListener {
 
-    private final String callId;
-    private final int queryIdOfRemoteLookup;
+    private final CallerInfoQueryToken queryToken;
 
-    PhoneNumberServiceListener(String callId, int queryId) {
-      this.callId = callId;
-      queryIdOfRemoteLookup = queryId;
+    PhoneNumberServiceListener(CallerInfoQueryToken queryToken) {
+      this.queryToken = queryToken;
     }
 
     @Override
     public void onPhoneNumberInfoComplete(final PhoneNumberService.PhoneNumberInfo info) {
-      Log.d(TAG, "PhoneNumberServiceListener.onPhoneNumberInfoComplete");
-      if (!isWaitingForThisQuery(callId, queryIdOfRemoteLookup)) {
+      if (Looper.myLooper() == Looper.getMainLooper()) {
+        storeRemoteResult(info);
+      } else {
+        ThreadUtil.postOnUiThread(() -> storeRemoteResult(info));
+      }
+    }
+
+    private void storeRemoteResult(PhoneNumberService.PhoneNumberInfo info) {
+      String callId = queryToken.callId;
+      ContactCacheEntry oldEntry = getCurrentEntryForQuery(queryToken);
+      if (oldEntry == null) {
         return;
       }
 
@@ -933,10 +823,11 @@ public class ContactInfoCache implements OnImageLoadCompleteListener {
       // so clear the callbacks and return.
       if (info == null) {
         Log.d(TAG, "Contact lookup done. Remote contact not found.");
-        clearCallbacks(callId);
+        callBacks.remove(callId);
         return;
       }
       ContactCacheEntry entry = new ContactCacheEntry();
+      entry.queryToken = queryToken;
       entry.namePrimary = info.getDisplayName();
       entry.number = info.getNumber();
       entry.contactLookupResult = info.getLookupSource();
@@ -949,18 +840,10 @@ public class ContactInfoCache implements OnImageLoadCompleteListener {
         final CharSequence typeStr = Phone.getTypeLabel(context.getResources(), type, label);
         entry.label = typeStr == null ? null : typeStr.toString();
       }
-      final ContactCacheEntry oldEntry = infoMap.get(callId);
-      if (oldEntry != null) {
-        // Location is only obtained from local lookup so persist
-        // the value for remote lookups. Once we have a name this
-        // field is no longer used; it is persisted here in case
-        // the UI is ever changed to use it.
-        entry.location = oldEntry.location;
-        entry.shouldShowLocation = oldEntry.shouldShowLocation;
-        // Contact specific ringtone is obtained from local lookup.
-        entry.contactRingtoneUri = oldEntry.contactRingtoneUri;
-        entry.originalPhoneNumber = oldEntry.originalPhoneNumber;
-      }
+      // Location and contact-specific ringtone are obtained from local lookup.
+      entry.location = oldEntry.location;
+      entry.shouldShowLocation = oldEntry.shouldShowLocation;
+      entry.contactRingtoneUri = oldEntry.contactRingtoneUri;
 
       // If no image and it's a business, switch to using the default business avatar.
       if (info.getImageUrl() == null && info.isBusiness()) {
@@ -969,62 +852,46 @@ public class ContactInfoCache implements OnImageLoadCompleteListener {
       }
 
       Log.d(TAG, "put entry into map: " + entry);
-      infoMap.put(callId, entry);
-      sendInfoNotifications(callId, entry);
-
-      entry.hasPendingQuery = info.getImageUrl() != null;
-
-      // If there is no image then we should not expect another callback.
-      if (!entry.hasPendingQuery) {
-        // We're done, so clear callbacks
-        clearCallbacks(callId);
+      synchronized (infoMap) {
+        if (getEntryForQuery(queryToken) != oldEntry) {
+          return;
+        }
+        infoMap.put(callId, entry);
       }
+      sendInfoNotifications(callId, entry, info.getImageUrl() == null);
     }
-  }
-
-  private boolean needForceQuery(DialerCall call, ContactCacheEntry cacheEntry) {
-    if (call == null || call.isConferenceCall()) {
-      return false;
-    }
-
-    String newPhoneNumber = PhoneNumberUtils.stripSeparators(call.getNumber());
-    if (cacheEntry == null) {
-      // No info in the map yet so it is the 1st query
-      Log.d(TAG, "needForceQuery: first query");
-      return true;
-    }
-    String oldPhoneNumber = PhoneNumberUtils.stripSeparators(cacheEntry.originalPhoneNumber);
-
-    if (!TextUtils.equals(oldPhoneNumber, newPhoneNumber)) {
-      Log.d(TAG, "phone number has changed: " + oldPhoneNumber + " -> " + newPhoneNumber);
-      return true;
-    }
-
-    return false;
   }
 
   private static final class CallerInfoQueryToken {
-    final int queryId;
     final String callId;
+    final DialerCall call;
+    final String number;
+    final int presentation;
 
-    CallerInfoQueryToken(int queryId, String callId) {
-      this.queryId = queryId;
-      this.callId = callId;
+    CallerInfoQueryToken(DialerCall call, int presentation) {
+      this.callId = call.getId();
+      this.call = call;
+      this.number = PhoneNumberUtils.stripSeparators(call.getNumber());
+      this.presentation = presentation;
     }
   }
 
-  /** Check if the queryId in the cached map is the same as the one from query result. */
-  private boolean isWaitingForThisQuery(String callId, int queryId) {
-    final ContactCacheEntry existingCacheEntry = infoMap.get(callId);
-    if (existingCacheEntry == null) {
-      // This might happen if lookup on background thread comes back before the initial entry is
-      // created.
-      Log.d(TAG, "Cached entry is null.");
-      return true;
-    } else {
-      int waitingQueryId = existingCacheEntry.queryId;
-      Log.d(TAG, "waitingQueryId = " + waitingQueryId + "; queryId = " + queryId);
-      return waitingQueryId == queryId;
+  private ContactCacheEntry getEntryForQuery(CallerInfoQueryToken queryToken) {
+    ContactCacheEntry entry = infoMap.get(queryToken.callId);
+    return entry != null && entry.queryToken == queryToken ? entry : null;
+  }
+
+  @MainThread
+  private ContactCacheEntry getCurrentEntryForQuery(CallerInfoQueryToken queryToken) {
+    ContactCacheEntry entry = getEntryForQuery(queryToken);
+    if (entry == null
+        || CallerInfoUtils.getEffectiveNumberPresentation(context, queryToken.call)
+            != queryToken.presentation
+        || !TextUtils.equals(
+            PhoneNumberUtils.stripSeparators(queryToken.call.getNumber()), queryToken.number)) {
+      return null;
     }
+    entry.updateCnapName(queryToken.call, queryToken.presentation);
+    return entry;
   }
 }
