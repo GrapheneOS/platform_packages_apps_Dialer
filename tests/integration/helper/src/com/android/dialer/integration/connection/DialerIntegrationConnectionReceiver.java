@@ -25,6 +25,8 @@ public final class DialerIntegrationConnectionReceiver extends BroadcastReceiver
       "com.android.dialer.integration.connection.ADD_INCOMING_CALL";
   public static final String ACTION_UPDATE_CALLER_DISPLAY_NAME =
       "com.android.dialer.integration.connection.UPDATE_CALLER_DISPLAY_NAME";
+  public static final String ACTION_UPDATE_ADDRESS_PRESENTATION =
+      "com.android.dialer.integration.connection.UPDATE_ADDRESS_PRESENTATION";
   public static final String EXTRA_ACCOUNT_ID = "account_id";
   public static final String EXTRA_NUMBER = "number";
   public static final String EXTRA_PRESENTATION = "presentation";
@@ -43,8 +45,12 @@ public final class DialerIntegrationConnectionReceiver extends BroadcastReceiver
           intent.getIntExtra(EXTRA_PRESENTATION, TelecomManager.PRESENTATION_ALLOWED),
           decodeCallerDisplayName(intent));
     } else if (ACTION_UPDATE_CALLER_DISPLAY_NAME.equals(action)) {
-      MockDialerConnectionService.updateIncomingCallDisplayName(
+      MockDialerConnectionService.updateCallDisplayName(
           intent.getStringExtra(EXTRA_NUMBER), decodeCallerDisplayName(intent));
+    } else if (ACTION_UPDATE_ADDRESS_PRESENTATION.equals(action)) {
+      MockDialerConnectionService.updateCallAddressPresentation(
+          intent.getStringExtra(EXTRA_NUMBER),
+          intent.getIntExtra(EXTRA_PRESENTATION, TelecomManager.PRESENTATION_ALLOWED));
     }
   }
 

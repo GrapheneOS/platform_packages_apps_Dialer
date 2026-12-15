@@ -48,22 +48,35 @@ public final class MockDialerConnectionService extends ConnectionService {
     super.onDestroy();
   }
 
-  static void updateIncomingCallDisplayName(String number, String callerDisplayName) {
+  static void updateCallDisplayName(String number, String callerDisplayName) {
+    TestConnection connection = findConnection(number);
+    if (connection != null) {
+      connection.setCallerDisplayName(
+          callerDisplayName,
+          callerDisplayName == null
+              ? TelecomManager.PRESENTATION_UNKNOWN
+              : TelecomManager.PRESENTATION_ALLOWED);
+    }
+  }
+
+  static void updateCallAddressPresentation(String number, int presentation) {
+    TestConnection connection = findConnection(number);
+    if (connection != null) {
+      connection.setAddress(connection.getAddress(), presentation);
+    }
+  }
+
+  private static TestConnection findConnection(String number) {
     if (instance == null || number == null) {
-      return;
+      return null;
     }
     Uri address = Uri.fromParts(PhoneAccount.SCHEME_TEL, number, null);
     for (TestConnection connection : instance.connections) {
-      if (connection.getState() == Connection.STATE_RINGING
-          && address.equals(connection.getAddress())) {
-        connection.setCallerDisplayName(
-            callerDisplayName,
-            callerDisplayName == null
-                ? TelecomManager.PRESENTATION_UNKNOWN
-                : TelecomManager.PRESENTATION_ALLOWED);
-        return;
+      if (address.equals(connection.getAddress())) {
+        return connection;
       }
     }
+    return null;
   }
 
   @Override
